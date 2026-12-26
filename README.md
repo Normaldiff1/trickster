@@ -41,12 +41,16 @@
 | Поток | Приёмы |
 |---|---|
 | ![Поток](docs/screenshots/01-home.png) | ![Приёмы](docs/screenshots/02-lab.png) |
-| **Трикстер** | **Точка доступа** |
-| ![Движок](docs/screenshots/06-engine.png) | ![Точка доступа](docs/screenshots/07-hotspot.png) |
-| **Проверка** | **Диагностика** |
-| ![Проверка](docs/screenshots/04-check.png) | ![Диагностика](docs/screenshots/08-diag.png) |
-| **Настройки** | **О программе** |
-| ![Настройки](docs/screenshots/10-settings.png) | ![О программе](docs/screenshots/11-about.png) |
+| **Списки** | **Проверка** |
+| ![Списки](docs/screenshots/03-lists.png) | ![Проверка](docs/screenshots/04-check.png) |
+| **Инструкция** | **Трикстер** |
+| ![Инструкция](docs/screenshots/05-help.png) | ![Движок](docs/screenshots/06-engine.png) |
+| **Точка доступа** | **Диагностика** |
+| ![Точка доступа](docs/screenshots/07-hotspot.png) | ![Диагностика](docs/screenshots/08-diag.png) |
+| **Журнал** | **Настройки** |
+| ![Журнал](docs/screenshots/09-log.png) | ![Настройки](docs/screenshots/10-settings.png) |
+| **О программе** | |
+| ![О программе](docs/screenshots/11-about.png) | |
 
 ### Использование
 

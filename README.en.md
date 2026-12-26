@@ -41,12 +41,16 @@ The official source of builds is this repository and its [Releases](https://gith
 | Stream | Tricks |
 |---|---|
 | ![Stream](docs/screenshots/01-home.png) | ![Tricks](docs/screenshots/02-lab.png) |
-| **Trickster engine** | **Mobile hotspot** |
-| ![Engine](docs/screenshots/06-engine.png) | ![Mobile hotspot](docs/screenshots/07-hotspot.png) |
-| **Check** | **Diagnostics** |
-| ![Check](docs/screenshots/04-check.png) | ![Diagnostics](docs/screenshots/08-diag.png) |
-| **Settings** | **About** |
-| ![Settings](docs/screenshots/10-settings.png) | ![About](docs/screenshots/11-about.png) |
+| **Lists** | **Check** |
+| ![Lists](docs/screenshots/03-lists.png) | ![Check](docs/screenshots/04-check.png) |
+| **Help** | **Trickster engine** |
+| ![Help](docs/screenshots/05-help.png) | ![Engine](docs/screenshots/06-engine.png) |
+| **Mobile hotspot** | **Diagnostics** |
+| ![Mobile hotspot](docs/screenshots/07-hotspot.png) | ![Diagnostics](docs/screenshots/08-diag.png) |
+| **Log** | **Settings** |
+| ![Log](docs/screenshots/09-log.png) | ![Settings](docs/screenshots/10-settings.png) |
+| **About** | |
+| ![About](docs/screenshots/11-about.png) | |
 
 ### Usage
 

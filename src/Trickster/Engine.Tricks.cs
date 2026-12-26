@@ -1035,11 +1035,14 @@ namespace Trickster
 
 		// порядок перебора: по умолчанию hostfakesplit (0), дальше остальные приёмы, «без обхода» — последним
 		// 7 (fake+multidisorder без badseq) в порядке нет — реализации нет
+		// 16 (hostfakesplit середины хоста) в автопереборе не участвует: 24.12.2026 на рабочем DPI он стабильно
+		// не проходил TLS (rr7/rr1 — FAIL ~9 с), после чего движок всё равно уходил на следующие приёмы.
+		// Реализация и уже выученные записи с 16 сохранены; после отказа такой записи перебор начнётся с 0.
 		private static readonly int[] TrickOrderBase = new int[] { 0, 1, 3, 4, 5, 6 };
 
-		private static readonly int[] TrickOrderAll = new int[] { 0, 1, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 15, 16 };
+		private static readonly int[] TrickOrderAll = new int[] { 0, 1, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 15 };
 
-		private static readonly int[] TrickOrderSabotage = new int[] { 0, 1, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 15, 16, 12 };
+		private static readonly int[] TrickOrderSabotage = new int[] { 0, 1, 3, 4, 5, 6, 8, 9, 10, 11, 13, 14, 15, 12 };
 
 		internal static int NextTrickAfterFail(int cur, bool failedAtFakeBefore, bool hasMultiPattern, bool hasGooglePattern)
 		{

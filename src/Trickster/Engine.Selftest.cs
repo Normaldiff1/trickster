@@ -3529,9 +3529,9 @@ namespace Trickster
 			{
 				AllModesEnabled = true;
 				SabotageAllowed = false;
-				ordOk = NextTrickAfterFail(0, false, true, true) == 1 && NextTrickAfterFail(6, false, true, true) == 8 && NextTrickAfterFail(11, false, true, true) == 13 && NextTrickAfterFail(16, false, true, true) == 2;
+				ordOk = NextTrickAfterFail(0, false, true, true) == 1 && NextTrickAfterFail(6, false, true, true) == 8 && NextTrickAfterFail(11, false, true, true) == 13 && NextTrickAfterFail(13, false, true, true) == 14 && NextTrickAfterFail(14, false, true, true) == 15 && NextTrickAfterFail(15, false, true, true) == 2 && NextTrickAfterFail(16, false, true, true) == 0;
 				SabotageAllowed = true;
-				ordOk = ordOk && NextTrickAfterFail(11, false, true, true) == 13 && NextTrickAfterFail(16, false, true, true) == 12;
+				ordOk = ordOk && NextTrickAfterFail(11, false, true, true) == 13 && NextTrickAfterFail(15, false, true, true) == 12 && NextTrickAfterFail(12, false, true, true) == 2 && NextTrickAfterFail(16, false, true, true) == 0;
 				AllModesEnabled = false;
 				ordOk = ordOk && NextTrickAfterFail(0, false, true, true) == 1 && NextTrickAfterFail(6, false, true, true) == 2;
 				normOk = NormalizeTrick(7) == 1 && NormalizeTrick(8) == 1 && NormalizeTrick(13) == 1 && NormalizeTrick(16) == 1 && NormalizeTrick(105) == 105;
@@ -3551,7 +3551,40 @@ namespace Trickster
 			}
 			else
 			{
-				stringBuilder.AppendLine("ok   порядок по тумблерам: без AllModes 0→1 и 6→2, с ним 6→8, 11→13 и 16→2, с sabotage 16→12; 7, 8, 13, 16 без тумблера → fake, 17→1, custom ≥100 цел");
+				stringBuilder.AppendLine("ok   порядок по тумблерам: без AllModes 0→1 и 6→2, с ним 6→8, 11→13 и 15→2, с sabotage 15→12; 16 вне автоперебора → 0; 7, 8, 13, 16 без тумблера → fake, 17→1, custom ≥100 цел");
+			}
+
+			bool chainAllOk = false;
+			try
+			{
+				AllModesEnabled = true;
+				SabotageAllowed = true;
+				int chainAllCur = 0;
+				bool chainHas16 = false;
+				bool chainHas12 = false;
+				for (int c = 0; c < 32; c++)
+				{
+					int chainAllNext = NextTrickAfterFail(chainAllCur, false, true, true);
+					if (chainAllNext == chainAllCur) break;
+					if (chainAllNext == 16) chainHas16 = true;
+					if (chainAllNext == 12) chainHas12 = true;
+					if (chainAllNext == 2) { chainAllOk = !chainHas16 && chainHas12; break; }
+					chainAllCur = chainAllNext;
+				}
+			}
+			finally
+			{
+				AllModesEnabled = allBefore;
+				SabotageAllowed = sabBefore;
+			}
+			if (!chainAllOk)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL автоперебор всех режимов: цепочка должна закончиться «без обхода» и не выбирать 16 (середина хоста)");
+			}
+			else
+			{
+				stringBuilder.AppendLine("ok   автоперебор всех режимов: 0→…→15→12→2, 16 (hostfakesplit середины хоста) пропущен");
 			}
 
 			int chainCount = 0;
