@@ -1,10 +1,10 @@
 # Карта кода Trickster
 
-Источник: `src` — файлов 62 (на 2026-12-26). Сгенерировано 2026-12-10 22:04 (`tools/make-code-map.ps1`); файлы, добавленные позже, в карте не отражены — полный список смотри в `src`.
+Источник: `src` — файлов 64 (на 2026-12-27). Сгенерировано 2026-12-10 22:04 (`tools/make-code-map.ps1`); файлы, добавленные позже, в карте не отражены — полный список смотри в `src`.
 
 Нужна, чтобы сразу открывать нужное место, а не искать его grep-ом. После переноса кода на модули — перегенерировать.
 
-Изменения 26–27.12.2026: добавлены `src\Ui\Flow.cs` (`FlowFmt`, `FlowLane`, `FlowStatus`, `FlowBoard`, `FlowTile`, `FlowPowerButton`, `FlowView`), переписаны `src\Forms\MainForm.Pages.Dashboard.cs` и `src\Ui\Theme.cs`; удалены `src\Ui\DashboardControls.cs`, `NavItem`, `GroupLabel`. Остальные размеры и строки в карте — на 2026-12-10.
+Изменения 26–27.12.2026: добавлены `src\Ui\Flow.cs` (`FlowFmt`, `FlowLane`, `FlowStatus`, `FlowBoard`, `FlowTile`, `FlowPowerButton`, `FlowView`), `src\Ui\Lab.cs` (`TrickStep`, `TrickShow`, `LabStats`, `LabCard`, `LabView`), `src\Forms\MainForm.Pages.Lab.cs` (страница «Приёмы», ключ `lab`) и иконка `lab` в `Theme.DrawIcon`; переписаны `src\Forms\MainForm.Pages.Dashboard.cs` и `src\Ui\Theme.cs`; удалены `src\Ui\DashboardControls.cs`, `NavItem`, `GroupLabel`. Остальные размеры и строки в карте — на 2026-12-10.
 
 ## src\Data\GameDb.cs (90 строк)
 

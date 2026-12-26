@@ -3343,6 +3343,11 @@ namespace Trickster
 				string migratedText = File.ReadAllText(Path.Combine(StoreDirOverride, "engine-tricks.txt"));
 				bool discordMigratedOk = !TrickByHost.ContainsKey("discord.com") && !TrickByHost.ContainsKey("discord.gg") && TrickByHost.ContainsKey("cdn.discordapp.com") && TrickByHost["cdn.discordapp.com"] == 0 && TrickByHost.ContainsKey("keep.example") && TrickByHost["keep.example"] == 3 && !TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "discord.com")) && !TrickByHost.ContainsKey("discordapp.com") && !TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "discordapp.net")) && TrickByNet.ContainsKey("142.250.0.0/24") && TrickByNet["142.250.0.0/24"] == 3;
 				bool discordEpochOk = migratedText.IndexOf("# epoch: 3", StringComparison.Ordinal) >= 0 && migratedText.IndexOf("host|discord.com|4", StringComparison.Ordinal) < 0 && migratedText.IndexOf("host|discord.gg|3", StringComparison.Ordinal) < 0 && migratedText.IndexOf("net-host|v2:voice-test-net|discord.com", StringComparison.Ordinal) < 0 && migratedText.IndexOf("host|discordapp.com|4", StringComparison.Ordinal) < 0 && migratedText.IndexOf("net-host|v2:voice-test-net|discordapp.net", StringComparison.Ordinal) < 0;
+				string[] snapDefault = TrickSnapshot();
+				string[] snapFull = TrickSnapshot(true);
+				bool snapDefaultHidesHfs = Array.IndexOf(snapDefault, "приём: cdn.discordapp.com → hostfakesplit") < 0;
+				bool snapFullShowsHfs = Array.IndexOf(snapFull, "приём: cdn.discordapp.com → hostfakesplit") >= 0;
+				bool snapFullKeepsNet = Array.IndexOf(snapFull, "подсеть: 142.250.0.0/24 → fake+multisplit+seqovl") >= 0;
 				TrickByHost.Remove("cdn.discordapp.com");
 				TrickByHost.Remove("keep.example");
 				TrickStamp.Remove("host|cdn.discordapp.com");
@@ -3400,6 +3405,15 @@ namespace Trickster
 				else
 				{
 					stringBuilder.AppendLine("ok   приёмы Discord: старые записи epoch 2 с приёмом ≠ 0 отброшены, 0 и чужие хосты сохранены, файл переписан в epoch 3");
+				}
+				if (!snapDefaultHidesHfs || !snapFullShowsHfs || !snapFullKeepsNet)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL снимок приёмов: hostfakesplit (0) не виден в TrickSnapshot(true)");
+				}
+				else
+				{
+					stringBuilder.AppendLine("ok   снимок приёмов: hostfakesplit скрыт в обычном снимке и виден в TrickSnapshot(true), подсети на месте");
 				}
 				}
 			}

@@ -26,7 +26,7 @@ namespace Trickster
     internal static class Program
     {
         public const string PayloadVersion = "2.29-core";
-        public const string AppVersion = "2.30.30";
+        public const string AppVersion = "2.30.31";
         public const string RegPath = "Software\\Trickster";
 
         private static Mutex _mutex;
@@ -137,7 +137,7 @@ namespace Trickster
                     pf.Location = new Point(40, 40);
                     pf.Show();
                     Application.DoEvents();
-                    string[] keys = new string[] { "home", "lists", "check", "help", "engine", "hotspot", "diag", "log", "settings", "about" };
+                    string[] keys = new string[] { "home", "lab", "lists", "check", "help", "engine", "hotspot", "diag", "log", "settings", "about" };
                     int failed = 0;
                     for (int i = 0; i < keys.Length; i++)
                     {

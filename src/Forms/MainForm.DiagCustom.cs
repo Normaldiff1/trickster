@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Drawing;
 using System.Net;
 using System.Threading;
@@ -218,7 +219,48 @@ namespace Trickster
                 FlowLane dl = board.Find("rr1---sn-test.googlevideo.com");
                 if (dl == null || dl.Relay || dl.Trick != "напрямую" || dl.Kind != 4) return "feature-ui: FAIL flow direct lane";
                 if (FlowBoard.ShortTrick("http") != "http" || FlowBoard.ShortTrick(null) != "") return "feature-ui: FAIL flow empty trick";
-                return "feature-ui: OK (host normalization, log tail, target table, sha, autostart, google family, ip list, tls probe, hotspot, flow)";
+                if (TrickShow.FamilyForTrick("hostfakesplit (середина хоста)") != "hfs"
+                    || TrickShow.FamilyForTrick("fake+multisplit+seqovl") != "split"
+                    || TrickShow.FamilyForTrick("fake (www.google.com) + multisplit (seqovl)") != "split"
+                    || TrickShow.FamilyForTrick("multisplit+seqovl (681)") != "split"
+                    || TrickShow.FamilyForTrick("fakedsplit (tls mod)") != "split"
+                    || TrickShow.FamilyForTrick("split-pos 1, midsld, midsld+2") != "split"
+                    || TrickShow.FamilyForTrick("fake+multidisorder (1, midsld, badseq)") != "disorder"
+                    || TrickShow.FamilyForTrick("multidisorder (1, midsld)") != "disorder"
+                    || TrickShow.FamilyForTrick("fake+fakedsplit") != "fakedsplit"
+                    || TrickShow.FamilyForTrick("fake") != "fake"
+                    || TrickShow.FamilyForTrick("без приёма") != "direct"
+                    || TrickShow.FamilyForTrick("своя #101") != "custom"
+                    || TrickShow.FamilyForTrick("sabotage (эксперимент)") != ""
+                    || TrickShow.FamilyForTrick(null) != "")
+                    return "feature-ui: FAIL lab trick family";
+                TrickShow tSplit = TrickShow.Find("split");
+                TrickShow tDisorder = TrickShow.Find("disorder");
+                TrickShow tFakeDs = TrickShow.Find("fakedsplit");
+                if (TrickShow.All.Length != 7 || tSplit.Key != "split" || tSplit.Steps.Length != 2 || tSplit.Steps[0].Fake || tSplit.Steps[1].Fake
+                    || tSplit.Steps[0].Bytes != 682 || tSplit.Steps[1].Bytes != 516
+                    || tDisorder.Steps.Length != 3 || tDisorder.Steps[0].Fake || tDisorder.Steps[1].Fake || tDisorder.Steps[2].Fake
+                    || tFakeDs.Steps.Length != 6 || !tFakeDs.Steps[0].Fake || tFakeDs.Steps[3].Bytes != 516 || !tFakeDs.Steps[5].Fake
+                    || TrickShow.Find("fake").Steps[0].Fake != true || TrickShow.Find("fake").Steps[1].Fake != false)
+                    return "feature-ui: FAIL lab shows";
+                for (int ti = 0; ti < TrickShow.All.Length; ti++)
+                {
+                    TrickShow ts = TrickShow.All[ti];
+                    if (ts.Summary.IndexOf("TTL 3", StringComparison.Ordinal) >= 0 || ts.Summary.IndexOf("коротк", StringComparison.OrdinalIgnoreCase) >= 0) return "feature-ui: FAIL lab ttl text";
+                    for (int bi = 0; bi < ts.Bullets.Length; bi++)
+                        if (ts.Bullets[bi].IndexOf("TTL 3", StringComparison.Ordinal) >= 0 || ts.Bullets[bi].IndexOf("коротк", StringComparison.OrdinalIgnoreCase) >= 0) return "feature-ui: FAIL lab ttl text";
+                    if (!LabView.DetailFits(ts, 634)) return "feature-ui: FAIL lab detail fits " + ts.Key;
+                }
+                Dictionary<string, List<string>> learned = new Dictionary<string, List<string>>();
+                LabStats.Collect(new string[] { "приём: www.youtube.com → hostfakesplit", "приём: www.youtube.com → hostfakesplit", "подсеть: 1.2.3.0/24 → fake", "сеть+хост: 10.0.0.0/24 → m.youtube.com = hostfakesplit", "сеть+хост: 10.0.0.0/24 → s.youtube.com = fake+multidisorder", "приём: x.example → sabotage (эксперимент)", "мусор" }, learned);
+                List<string> lh;
+                if (!learned.TryGetValue("hfs", out lh) || lh.Count != 2 || lh[0] != "www.youtube.com" || lh[1] != "m.youtube.com") return "feature-ui: FAIL lab stats hfs";
+                if (!learned.TryGetValue("disorder", out lh) || lh.Count != 1 || lh[0] != "s.youtube.com") return "feature-ui: FAIL lab stats disorder";
+                if (!learned.TryGetValue("fake", out lh) || lh.Count != 1 || lh[0] != "подсеть 1.2.3.0/24") return "feature-ui: FAIL lab stats subnet";
+                if (learned.ContainsKey("") || learned.ContainsKey("custom")) return "feature-ui: FAIL lab stats filter";
+                LabStats.Collect(null, learned);
+                if (learned.Count != 0) return "feature-ui: FAIL lab stats null";
+                return "feature-ui: OK (host normalization, log tail, target table, sha, autostart, google family, ip list, tls probe, hotspot, flow, lab)";
             }
             catch (Exception ex) { return "feature-ui: FAIL " + ex.Message; }
         }

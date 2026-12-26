@@ -185,6 +185,15 @@ namespace Trickster
                         g.DrawLine(pen, x + 4 * u, y + 16 * u, x + 14 * u, y + 16 * u);
                         g.DrawEllipse(pen, x + 1.2f * u, y + 14.6f * u, 2.8f * u, 2.8f * u);
                         break;
+                    case "lab":
+                        // колба: горлышко, стенки и пузырёк
+                        g.DrawLine(pen, x + 6 * u, y + 2 * u, x + 10 * u, y + 2 * u);
+                        g.DrawLines(pen, new[] { new PointF(x+6.5f*u, y+2*u), new PointF(x+6.5f*u, y+6*u), new PointF(x+2.5f*u, y+13*u),
+                            new PointF(x+3.6f*u, y+14.5f*u), new PointF(x+12.4f*u, y+14.5f*u), new PointF(x+13.5f*u, y+13*u),
+                            new PointF(x+9.5f*u, y+6*u), new PointF(x+9.5f*u, y+2*u) });
+                        g.DrawEllipse(pen, x+6.4f*u, y+9.6f*u, 1.6f*u, 1.6f*u);
+                        g.DrawEllipse(pen, x+8.8f*u, y+11.2f*u, 1.1f*u, 1.1f*u);
+                        break;
                     case "strategies":
                         g.DrawLines(pen, new[] { new PointF(x+1*u,y+6*u), new PointF(x+8*u,y+2*u), new PointF(x+15*u,y+6*u), new PointF(x+8*u,y+10*u), new PointF(x+1*u,y+6*u) });
                         g.DrawLines(pen, new[] { new PointF(x+2*u,y+10*u), new PointF(x+8*u,y+14*u), new PointF(x+14*u,y+10*u) });

@@ -377,6 +377,7 @@ namespace Trickster
             string[][] items = new string[][]
             {
                 new string[] { "home", "Поток", "flow", "Поток" },
+                new string[] { "lab", "Приёмы", "lab", "Приёмы" },
                 new string[] { "lists", "Списки", "lists", "Списки" },
                 new string[] { "check", "Проверка", "check", "Проверка" },
                 new string[] { "help", "Инструкция", "help", "Инструкция" },
@@ -443,6 +444,7 @@ namespace Trickster
             if (key == "profiles") UpdateNetKeyLabel();
             if (key == "custom" && _customArgs != null && _customArgs.Text.Trim().Length == 0) PrefillCustomFromSelected();
             if (key == "home") RefreshDashboardLive();
+            if (key == "lab" && _labView != null) _labView.Focus();
             if (key == "hotspot") ShowHotspotPage(); else HideHotspotPage();
         }
 
@@ -455,6 +457,7 @@ namespace Trickster
         private void BuildPages()
         {
             BuildDashboardPage();
+            BuildLabPage();
             BuildListsPage();
             BuildCheckPage();
             BuildHelpPage();
@@ -733,7 +736,7 @@ namespace Trickster
             // двигает окно, а на отпускании ещё и срабатывает клик
             if (!(c is ButtonBase) && !(c is AccentButton) && !(c is WinButton) && !(c is Swatch) &&
                 !(c is ToggleSwitch) && !(c is TabButton) && !(c is DarkInput) && !(c is TextBoxBase) &&
-                !(c is FlowTile) && !(c is FlowPowerButton))
+                !(c is FlowTile) && !(c is FlowPowerButton) && !(c is LabCard) && !(c is LabView))
                 AttachDrag(c);
             foreach (Control child in c.Controls) AttachDragDeep(child);
         }

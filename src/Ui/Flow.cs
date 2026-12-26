@@ -934,7 +934,7 @@ namespace Trickster
             Txt(g, st.Running ? "ДВИЖОК РАБОТАЕТ" : "ДВИЖОК ОСТАНОВЛЕН", FStat, st.Running ? Theme.Accent : Theme.Dim,
                 lx + 12, 0, 170, headerH, mid);
 
-            int right = w - 100;
+            int right = w - 140;
             DrawPairRight(g, "TTL", st.Ttl > 0 ? st.Ttl.ToString() : "TS", ref right, headerH);
             DrawPairRight(g, "ХОСТОВ", st.Hosts.ToString(), ref right, headerH);
 

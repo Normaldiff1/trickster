@@ -28,6 +28,7 @@ The official source of builds is this repository and its [Releases](https://gith
 - **One file.** `Trickster.exe` (about 1 MB) bundles the UI, engine, target lists, packet templates and WinDivert. No installation required.
 - **Stream.** A live feed of connections on the start page: which host the engine is working with, the selected technique, any failure and what it switched to, response latency and speed, plus the engine power button and overall counters.
 - **Trickster engine.** Own TCP/UDP processing techniques, per-SNI auto-selection, per-network learning, custom domains, imitation options, RST suppression, MD5 signature and TTL tuning.
+- **Tricks.** An illustrated lab: what ClientHello is made of and what the selected technique does to it, step by step. The diagrams are reference schemes; the host list at the bottom comes from the engine's learned techniques.
 - **Mobile hotspot.** The Windows mobile hotspot under Trickster's control: the "Hotspot" toggle at the top of the page turns it on or off (the choice is remembered); right there are the network name (SSID), password and Wi-Fi band — auto, 2.4 or 5 GHz (after switching the band, reconnect the phone). The status shows connected clients, the phone link speed and the current relay speed.
 - **Relay for connected devices.** For sites from the lists Trickster answers DNS queries and accepts TCP 443 from connected devices and passes the traffic through the engine: TLS stays end-to-end with the real certificate, and each host gets its selected technique. Other requests go directly. QUIC from the phone (UDP 443) can be dropped with a toggle so apps switch to TCP straight away. Nothing needs to be configured on the phone — just join the Wi-Fi; both toggles are in the "Для точки доступа" card, and the relay line shows TCP/DNS/QUIC counters, retries and response time.
 - **Check.** TLS reachability checks for Discord, YouTube and Google, A/B comparison with and without the engine, background monitoring with history.
@@ -37,13 +38,15 @@ The official source of builds is this repository and its [Releases](https://gith
 
 ### Screenshots
 
-| Stream | Trickster engine |
+| Stream | Tricks |
 |---|---|
-| ![Stream](docs/screenshots/01-home.png) | ![Engine](docs/screenshots/05-engine.png) |
-| **Mobile hotspot** | **Check** |
-| ![Mobile hotspot](docs/screenshots/06-hotspot.png) | ![Check](docs/screenshots/03-check.png) |
-| **Diagnostics** | **Settings** |
-| ![Diagnostics](docs/screenshots/07-diag.png) | ![Settings](docs/screenshots/09-settings.png) |
+| ![Stream](docs/screenshots/01-home.png) | ![Tricks](docs/screenshots/02-lab.png) |
+| **Trickster engine** | **Mobile hotspot** |
+| ![Engine](docs/screenshots/06-engine.png) | ![Mobile hotspot](docs/screenshots/07-hotspot.png) |
+| **Check** | **Diagnostics** |
+| ![Check](docs/screenshots/04-check.png) | ![Diagnostics](docs/screenshots/08-diag.png) |
+| **Settings** | **About** |
+| ![Settings](docs/screenshots/10-settings.png) | ![About](docs/screenshots/11-about.png) |
 
 ### Usage
 

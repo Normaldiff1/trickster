@@ -298,19 +298,25 @@ namespace Trickster
 
 		public static string[] TrickSnapshot()
 		{
+			return TrickSnapshot(false);
+		}
+
+		// includeZero: вернуть и hostfakesplit (приём 0) — он хранится в картах как значение 0 и в обычном снимке скрыт.
+		public static string[] TrickSnapshot(bool includeZero)
+		{
 			List<string> list = new List<string>();
 			lock (Sync)
 			{
 				foreach (KeyValuePair<string, int> item in TrickByHost)
 				{
-					if (item.Value != 0)
+					if (includeZero || item.Value != 0)
 					{
 						list.Add("приём: " + item.Key + " → " + TrickName(item.Value));
 					}
 				}
 				foreach (KeyValuePair<string, int> item2 in TrickByNet)
 				{
-					if (item2.Value != 0)
+					if (includeZero || item2.Value != 0)
 					{
 						list.Add("подсеть: " + item2.Key + " → " + TrickName(item2.Value));
 					}
