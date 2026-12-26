@@ -1047,8 +1047,8 @@ namespace Trickster
         private static Color ProbeVerdictColor(string verdict)
         {
             if (string.IsNullOrEmpty(verdict)) return Theme.Warn;
-            if (verdict.StartsWith("блокировки не видно", StringComparison.Ordinal)) return Theme.Ok;
-            if (verdict.StartsWith("похоже на блокировку", StringComparison.Ordinal) ||
+            if (verdict.StartsWith("ограничений не видно", StringComparison.Ordinal)) return Theme.Ok;
+            if (verdict.StartsWith("похоже на ограничение", StringComparison.Ordinal) ||
                 verdict.StartsWith("TLS рвётся", StringComparison.Ordinal) ||
                 verdict.StartsWith("TLS виснет", StringComparison.Ordinal)) return Theme.Err;
             return Theme.Warn;
@@ -1119,7 +1119,7 @@ namespace Trickster
                             }
                             else if (useless)
                             {
-                                Append("Итог: недоступно и с движком, и без — проблема не в фильтрации (DNS, сеть или блокировка TCP).", Theme.Err);
+                                Append("Итог: недоступно и с движком, и без — проблема не в фильтрации (DNS, сеть или TCP).", Theme.Err);
                                 SetHealth("итог: проблема не в фильтрации", Theme.Err);
                             }
                             else
@@ -1164,8 +1164,8 @@ namespace Trickster
     private void BuildDiagnosePage()
         {
             Panel p = NewPage("diag");
-            Ui.Header(p,"Диагностика","DNS/TCP/TLS-тест и пассивные сигналы — без догадок о причине блокировки.");
-            AccentButton run = new AccentButton("Определить тип блокировки") { Primary = true, Location = new Point(Pad,88), Size = new Size(240,34) };
+            Ui.Header(p,"Диагностика","DNS/TCP/TLS-тест и пассивные сигналы — без догадок о причине недоступности.");
+            AccentButton run = new AccentButton("Проверить доступность") { Primary = true, Location = new Point(Pad,88), Size = new Size(240,34) };
             run.Click += delegate { RunDiagnose(); }; p.Controls.Add(run);
         _btnIpSniProbe = new AccentButton("Проба IP / SNI…") { Location = new Point(Pad+252,88), Size = new Size(216,34) };
             _btnIpSniProbe.Click += delegate { ConfirmAndRunIpSniProbe(); }; p.Controls.Add(_btnIpSniProbe);
@@ -1213,7 +1213,7 @@ namespace Trickster
             resultCard.Controls.Add(_diagBox);
             _diagScroll = new SlimScroll(_diagBox) { Location = new Point(680,40), Size = new Size(6,208) };
             resultCard.Controls.Add(_diagScroll);
-            _diagHint = Ui.Label(resultCard, "Здесь появится результат: нажми «Определить тип блокировки» или введи домен ниже",
+            _diagHint = Ui.Label(resultCard, "Здесь появится результат: нажми «Проверить доступность» или введи домен ниже",
                 Theme.Small, Theme.Dim, 16, 40, 656, 208, ContentAlignment.MiddleCenter);
             _diagHint.BackColor = Theme.Panel;
             _diagHint.BringToFront();
@@ -1500,13 +1500,13 @@ namespace Trickster
             if (r.DnsMismatch)
             {
                 _diagBox.SelectionColor = Theme.Warn;
-                _diagBox.AppendText("адреса не совпадают — возможна DNS-подмена\r\n");
+                _diagBox.AppendText("адреса не совпадают — DNS-ответы различаются\r\n");
                 _diagBox.SelectionColor = Theme.Text;
             }
             _diagBox.AppendText("TCP 443:      " + (r.TcpOk ? "ok, " + r.TcpMs + " мс" : "нет: " + r.TcpError) + "\r\n");
             _diagBox.AppendText("TLS:          " + (r.TlsOk ? "ok, " + r.TlsMs + " мс" : "нет: " + r.TlsError) + "\r\n");
             bool bypassOn = BypassActiveNow();
-            _diagBox.SelectionColor = (r.Verdict.StartsWith("блокировки не видно") || r.Verdict.StartsWith("не удалось проверить") || r.Verdict.StartsWith("TLS проходит"))
+            _diagBox.SelectionColor = (r.Verdict.StartsWith("ограничений не видно") || r.Verdict.StartsWith("не удалось проверить") || r.Verdict.StartsWith("TLS проходит"))
                 ? Theme.Ok : Theme.Err;
             _diagBox.AppendText("вердикт:      " + r.Verdict + "\r\n");
             _diagBox.SelectionColor = Theme.Muted;
@@ -1559,7 +1559,7 @@ namespace Trickster
             if (system.Count == 0)
             {
                 r.Verdict = "DNS не отдаёт адреса для " + host;
-                r.Advice = "Проверь DNS-серверы: похоже, провайдер фильтрует или подменяет DNS.";
+                r.Advice = "Проверь DNS-серверы: похоже, провайдер отвечает по-своему.";
                 return r;
             }
 
@@ -1605,7 +1605,7 @@ namespace Trickster
                 }
                 else
                 {
-                    r.Verdict = "блокировки не видно";
+                    r.Verdict = "ограничений не видно";
                     r.Advice = "TLS проходит без движка — значит либо ограничений нет, либо режется не всё (например, только видео).";
                 }
                 try { ssl.Close(); } catch { }
@@ -1616,18 +1616,18 @@ namespace Trickster
                 if (r.TlsError.IndexOf("RST", StringComparison.OrdinalIgnoreCase) >= 0
                     || r.TlsError.IndexOf("сброс", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
-                    r.Verdict = "блокировка по SNI: соединение рвётся после ClientHello";
+                    r.Verdict = "ограничение по SNI: соединение рвётся после ClientHello";
             r.Advice = "Помогают приёмы Трикстера с имитацией или фрагментацией ClientHello: fake+multisplit+seqovl, multisplit+seqovl, fake, hostfakesplit. Если движок включён — выключи и повтори, чтобы увидеть чистую картину.";
                 }
                 else if (IsCertProblem(ex))
                 {
-                    r.Verdict = "TLS ломается на сертификате — похоже на MITM / TLS-инспекцию";
+                    r.Verdict = "TLS ломается на сертификате — похоже на TLS-инспекцию";
                     r.Advice = "Проверь антивирус с «проверкой HTTPS», прокси или VPN-клиент.";
                 }
                 else if (IsUnsupportedProto(ex))
                 {
                     r.Verdict = "не удалось проверить: клиент не согласовал протокол TLS";
-                    r.Advice = "Это ограничение проверки, а не блокировка. Смотри «Пробу IP / SNI» — она работает через другой стек.";
+                    r.Advice = "Это ограничение самой проверки, а не сети. Смотри «Пробу IP / SNI» — она работает через другой стек.";
                 }
                 else if (r.TlsError.IndexOf("таймаут", StringComparison.OrdinalIgnoreCase) >= 0)
                 {

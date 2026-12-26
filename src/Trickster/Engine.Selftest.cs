@@ -1565,14 +1565,14 @@ namespace Trickster
 					}
 				}
 			}
-			if (TrickName(0) != "hostfakesplit" || TrickName(1) != "fake" || TrickName(2) != "без обхода" || TrickName(3) != "fake+multisplit+seqovl" || TrickName(4) != "multisplit+seqovl" || TrickName(5) != "fake+multidisorder" || TrickName(6) != "fake+fakedsplit")
+			if (TrickName(0) != "hostfakesplit" || TrickName(1) != "fake" || TrickName(2) != "без приёма" || TrickName(3) != "fake+multisplit+seqovl" || TrickName(4) != "multisplit+seqovl" || TrickName(5) != "fake+multidisorder" || TrickName(6) != "fake+fakedsplit")
 			{
 				num++;
 				stringBuilder.AppendLine("FAIL имена приёмов: " + TrickName(0) + "/" + TrickName(1) + "/" + TrickName(2) + "/" + TrickName(3) + "/" + TrickName(4) + "/" + TrickName(5) + "/" + TrickName(6));
 			}
 			else
 			{
-				stringBuilder.AppendLine("ok   имена приёмов: hostfakesplit/fake/без обхода/fake+multisplit+seqovl/multisplit+seqovl/fake+multidisorder/fake+fakedsplit");
+				stringBuilder.AppendLine("ok   имена приёмов: hostfakesplit/fake/без приёма/fake+multisplit+seqovl/multisplit+seqovl/fake+multidisorder/fake+fakedsplit");
 			}
 			byte[] array38 = new byte[num7 + num8];
 			Buffer.BlockCopy(array2, 0, array38, 0, array38.Length);
@@ -1956,7 +1956,7 @@ namespace Trickster
 			string text18 = IpSniProbe.Classify(true, true, 1, 1, 0, 0, 0, 0, 0, 0, 0, 1);
 			string text19 = IpSniProbe.Classify(true, true, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0);
 			string text20 = IpSniProbe.Classify(false, false, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0);
-			if (text6.IndexOf("по IP", StringComparison.OrdinalIgnoreCase) < 0 || text7.IndexOf("по IP", StringComparison.OrdinalIgnoreCase) < 0 || text8.IndexOf("TLS рвётся после успешного TCP", StringComparison.OrdinalIgnoreCase) < 0 || text8.IndexOf("похоже на блокировку по SNI", StringComparison.OrdinalIgnoreCase) >= 0 || text9.IndexOf("TLS виснет после успешного TCP", StringComparison.OrdinalIgnoreCase) < 0 || text10.IndexOf("не похожей на дроп или сброс", StringComparison.OrdinalIgnoreCase) < 0 || text11.IndexOf("вердикт невозможен", StringComparison.OrdinalIgnoreCase) < 0 || text12.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text13.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text14.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text15.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text16.IndexOf("не похожей на дроп или сброс", StringComparison.OrdinalIgnoreCase) < 0 || text17.IndexOf("блокировки не видно", StringComparison.OrdinalIgnoreCase) < 0 || text18.IndexOf("ошибка проверки сертификата", StringComparison.OrdinalIgnoreCase) < 0 || text19.IndexOf("DNS не отдал", StringComparison.OrdinalIgnoreCase) < 0 || text20.IndexOf("вердикт невозможен", StringComparison.OrdinalIgnoreCase) < 0 || IpSniProbe.FailureKind(new TimeoutException("t")) != 1 || IpSniProbe.FailureKind(new SocketException(10060)) != 1 || IpSniProbe.FailureKind(new SocketException(10054)) != 2 || IpSniProbe.FailureKind(new SocketException(10061)) != 3 || IpSniProbe.FailureKind(new InvalidOperationException("x")) != 3)
+			if (text6.IndexOf("по IP", StringComparison.OrdinalIgnoreCase) < 0 || text7.IndexOf("по IP", StringComparison.OrdinalIgnoreCase) < 0 || text8.IndexOf("TLS рвётся после успешного TCP", StringComparison.OrdinalIgnoreCase) < 0 || text8.IndexOf("похоже на блокировку по SNI", StringComparison.OrdinalIgnoreCase) >= 0 || text9.IndexOf("TLS виснет после успешного TCP", StringComparison.OrdinalIgnoreCase) < 0 || text10.IndexOf("не похожей на дроп или сброс", StringComparison.OrdinalIgnoreCase) < 0 || text11.IndexOf("вердикт невозможен", StringComparison.OrdinalIgnoreCase) < 0 || text12.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text13.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text14.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text15.IndexOf("противоречивы", StringComparison.OrdinalIgnoreCase) < 0 || text16.IndexOf("не похожей на дроп или сброс", StringComparison.OrdinalIgnoreCase) < 0 || text17.IndexOf("ограничений не видно", StringComparison.OrdinalIgnoreCase) < 0 || text18.IndexOf("ошибка проверки сертификата", StringComparison.OrdinalIgnoreCase) < 0 || text19.IndexOf("DNS не отдал", StringComparison.OrdinalIgnoreCase) < 0 || text20.IndexOf("вердикт невозможен", StringComparison.OrdinalIgnoreCase) < 0 || IpSniProbe.FailureKind(new TimeoutException("t")) != 1 || IpSniProbe.FailureKind(new SocketException(10060)) != 1 || IpSniProbe.FailureKind(new SocketException(10054)) != 2 || IpSniProbe.FailureKind(new SocketException(10061)) != 3 || IpSniProbe.FailureKind(new InvalidOperationException("x")) != 3)
 			{
 				num++;
 				stringBuilder.AppendLine("FAIL активная проба: типы ошибок или классификация IP/SNI/unknown/контроля различаются неверно");

@@ -17,7 +17,7 @@
 
 **Trickster** is a small Windows control panel for the built-in "Trickster" network engine: a single executable, a dark Russian-language interface and no installer.
 
-Everything runs locally on your PC. It is not a VPN, does not encrypt traffic, does not hide your IP address and does not send data to third-party servers. The engine lives inside the same `.exe`, and target lists, techniques and options can be edited right in the window.
+Everything runs locally on your PC. It is not a VPN, does not encrypt traffic, does not hide your IP address and does not send telemetry or personal data. The engine lives inside the same `.exe`, and target lists, techniques and options can be edited right in the window.
 
 The official source of builds is this repository and its [Releases](https://github.com/Normaldiff1/trickster/releases) section. Files from elsewhere may differ — verify the SHA-256.
 
@@ -67,7 +67,7 @@ The result is `out\Trickster.exe`. The build uses the system `csc.exe` and needs
 Bumping the version and generating release notes:
 
 ```powershell
-pwsh -File bump-version.ps1 -Version 2.30.27
+pwsh -File bump-version.ps1 -Version X.Y.Z
 pwsh -File release-notes.ps1 -ReleaseRoot D:\release -OutDir D:\release\notes
 ```
 
@@ -85,7 +85,7 @@ The hash is also included in the release description. Built-in self-check: `Tric
 
 - [WinDivert](https://github.com/basil00/WinDivert) — driver and library for working with network packets (bundled into the exe; dual-licensed LGPL v3 / GPL v2, used under LGPL v3).
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — target lists and packet templates (MIT; part of the data originates from [bol-van/zapret](https://github.com/bol-van/zapret)).
-- Everything else is Trickster's own code; no third-party libraries or installers.
+- Everything else is Trickster's own code and Flowseal data (see above); no other third-party libraries or installers.
 
 Details and full licence texts are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and the [`third-party`](third-party) folder.
 

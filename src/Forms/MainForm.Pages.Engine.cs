@@ -698,7 +698,7 @@ namespace Trickster
             string covering;
             string source = FindDomainSource(domain, out bareParent, out covering);
             string excluded = FindExclusion(domain);
-            bool blocked = r.Verdict.IndexOf("похоже на блокировку", StringComparison.Ordinal) >= 0;
+            bool blocked = r.Verdict.IndexOf("похоже на ограничение", StringComparison.Ordinal) >= 0;
 
             StringBuilder sb = new StringBuilder();
             sb.Append(domain).Append(" — ").Append(r.Verdict).Append('.');
@@ -717,7 +717,7 @@ namespace Trickster
             sb.Append('\n').Append("Один замер — предположение, а не приговор; для устойчивой картины повтори.");
 
             if (blocked) SetOwnDomainStatus(sb.ToString(), Theme.Warn);
-            else if (r.Verdict.IndexOf("блокировки не видно", StringComparison.Ordinal) >= 0)
+            else if (r.Verdict.IndexOf("ограничений не видно", StringComparison.Ordinal) >= 0)
                 SetOwnDomainStatus(sb.ToString(), Theme.Ok);
             else SetOwnDomainStatus(sb.ToString(), Theme.Muted);
             Append("Проверка домена " + domain + ": " + r.Verdict, blocked ? Theme.Warn : Theme.Dim);
@@ -725,7 +725,7 @@ namespace Trickster
             if (blocked && (source == null || bareParent) && excluded == null)
             {
                 DialogResult add = MessageBox.Show(this,
-                    "Похоже на блокировку: " + r.Verdict + ".\n\nДобавить «" + domain + "» в свои домены, " +
+                    "Похоже на ограничение: " + r.Verdict + ".\n\nДобавить «" + domain + "» в свои домены, " +
                     "чтобы движок применял приёмы и к нему (вместе с поддоменами)?",
                     "Добавить домен", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
                 if (add == DialogResult.Yes)

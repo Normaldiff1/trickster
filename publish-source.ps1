@@ -7,7 +7,7 @@
 
   Токен не сохраняется и не попадает в аргументы процессов: передаётся git
   через переменные окружения GIT_CONFIG_* только на время push.
-  Пример: $env:GH_TOKEN = 'github_pat_...'; pwsh -File publish-source.ps1 -Version 2.30.26
+  Пример: $env:GH_TOKEN = 'github_pat_...'; pwsh -File publish-source.ps1 -Version X.Y.Z
 #>
 [CmdletBinding()]
 param(

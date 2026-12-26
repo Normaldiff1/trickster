@@ -206,7 +206,7 @@ namespace Trickster
                 // предпросмотр и снятие вёрстки: WinRT не трогаем, показываем пример
                 _hotspotWifiState = 1; _hotspotWifiClients = 1; _hotspotWifiBand = 0;
                 _hotspotWifiLink = 865;
-                _hotspotWifiSsid = "1337CLOUD 0969"; _hotspotWifiPass = "12345678"; _hotspotWifiError = null;
+                _hotspotWifiSsid = "Trickster Demo"; _hotspotWifiPass = "trickster-demo"; _hotspotWifiError = null;
                 _hotspotDirty = false;
                 SetHotspotApplyText("Параметры точки доступа хранит Windows.", Theme.Dim);
                 RefreshHotspotPage();

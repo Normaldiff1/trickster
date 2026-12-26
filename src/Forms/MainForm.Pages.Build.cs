@@ -132,7 +132,7 @@ namespace Trickster
             p.Controls.Add(_btnBenchApply);
             _lblBenchBest = Ui.Label("",Theme.Muted,Theme.Small,new Point(Pad+241,560),new Size(463,36));
             p.Controls.Add(_lblBenchBest);
-            Label hint = Ui.Label(p,"Во время подбора перехватчик перезапускается на каждой стратегии — Discord будет переподключаться.",Theme.Dim,Theme.Small,new Point(Pad,612),new Size(704,20));
+            Label hint = Ui.Label(p,"Во время подбора движок перезапускается на каждой стратегии — Discord будет переподключаться.",Theme.Dim,Theme.Small,new Point(Pad,612),new Size(704,20));
 
             results.Layout += delegate
             {
@@ -554,7 +554,7 @@ namespace Trickster
             gen.Click += delegate { GenerateVariants(); }; left.Controls.Add(gen);
             AccentButton genYt = new AccentButton("Для YouTube") { Location = new Point(176,376), Size = new Size(152,32) };
             genYt.Click += delegate { GenerateYtVariants(); }; left.Controls.Add(genYt);
-            AccentButton genFoo = new AccentButton("Маскировка") { Location = new Point(16,414), Size = new Size(152,32) };
+            AccentButton genFoo = new AccentButton("Метка") { Location = new Point(16,414), Size = new Size(152,32) };
             genFoo.Click += delegate { GenerateFoolingVariants(); }; left.Controls.Add(genFoo);
             AccentButton genTtl = new AccentButton("TTL 1–8") { Location = new Point(176,414), Size = new Size(152,32) };
             genTtl.Click += delegate { GenerateTtlVariants(); }; left.Controls.Add(genTtl);

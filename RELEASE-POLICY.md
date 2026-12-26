@@ -6,7 +6,7 @@
 
 1. Внести изменения в код.
 2. Собрать локально (`build.ps1`), прогнать проверки.
-3. Собрать пакет в `release/vX.Y` (exe + RELEASE-NOTES.md + SHA256.txt) — **локально, без публикации**.
+3. Собрать пакет в `release/vX.Y` (exe + RELEASE-NOTES.md + SHA256.txt + тексты лицензий и уведомления) — **локально, без публикации**.
 4. **Спросить владельца:** «релизить vX.Y сейчас или подождать?»
 5. Публиковать на GitHub (`Normaldiff1/trickster`) только после явного «да».
 
@@ -23,7 +23,7 @@
 - После сборки пакета: `pwsh -File publish-source.ps1 -Version X.Y.Z` (токен — в `$env:GH_TOKEN` или `-Token`, в файлы и аргументы процессов не пишется; `-DryRun` — собрать снимок локально, показать коммит и тег, без push).
 - В снимок входят: `src/` (только `.cs`), `core-lists/`, `core-data/` (WinDivert и шаблоны — без них сборка нерабочая), `app.ico`, `app.manifest`, `build.ps1`, `bump-version.ps1`, `release-notes.ps1`, `publish-source.ps1`, `README.md`, `README.en.md`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `docs/` (логотип и скриншоты), `third-party/` (тексты лицензий), `CODE-MAP.md`, `RELEASE-POLICY.md`.
 - В репозиторий не попадают: `HANDOVER.md`, `TASK-*.md`, `review/`, `preview/`, `staging*/`, `tools/`, `screenshots/`, старые сборки, ключи и токены.
-- Релиз на GitHub (`Normaldiff1/trickster`, тег `vX.Y.Z`, ассеты `Trickster.exe` и `SHA256.txt`) — по-прежнему только после явного «да» владельца.
+- Релиз на GitHub (`Normaldiff1/trickster`, тег `vX.Y.Z`, ассеты `Trickster.exe`, `SHA256.txt`, `LICENSE.txt`, `THIRD-PARTY-NOTICES.txt`, `WinDivert-LICENSE.txt`, `zapret-Flowseal-LICENSE.txt`) — по-прежнему только после явного «да» владельца. Полные тексты лицензий и уведомления обязательны в каждом релизе (и в пакете `release/vX.Y`): exe несёт код WinDivert (LGPLv3/GPLv2) и данные Flowseal (MIT).
 - Уже опубликованный тег не переписывается: повторный запуск для выпущенной версии — только после поднятия версии.
 
 ## Нумерация версий
@@ -32,7 +32,7 @@
 - **`X.Y.Z`** — мелкие правки и багфиксы, где `Z` — номер фикса: правка текста, исправление ошибки, переименование.
   Пример: после `2.11` идут `2.11.1`, `2.11.2`.
 - Тег = `vX.Y.Z`, `AppVersion` = `X.Y.Z` (без `v`).
-- Смена версии: `pwsh -File bump-version.ps1 -Version 2.30.26`.
+- Смена версии: `pwsh -File bump-version.ps1 -Version X.Y.Z`.
 - Скрипт заметок и сортировка релизов поддерживают три части версии (`v2.11.1`).
 
 ## Описание релиза

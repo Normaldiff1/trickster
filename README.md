@@ -17,7 +17,7 @@
 
 **Trickster** — компактная панель для Windows, которая управляет сетевым движком «Трикстер»: один исполняемый файл, тёмный интерфейс на русском языке и никаких установщиков.
 
-Программа работает только на вашем компьютере. Она не является VPN, не шифрует трафик, не скрывает IP-адрес и не отправляет данные на сторонние серверы. Движок встроен в тот же `.exe`, а списки целей, приёмы и параметры можно менять прямо в окне.
+Программа работает только на вашем компьютере. Она не является VPN, не шифрует трафик, не скрывает IP-адрес и не отправляет телеметрию или личные данные. Движок встроен в тот же `.exe`, а списки целей, приёмы и параметры можно менять прямо в окне.
 
 Официальный источник сборок — этот репозиторий и раздел [Releases](https://github.com/Normaldiff1/trickster/releases). Файлы из других мест могут отличаться: сверяйте SHA-256.
 
@@ -67,7 +67,7 @@ pwsh -File build.ps1 -OutDir out
 Поднять версию и собрать описание релиза:
 
 ```powershell
-pwsh -File bump-version.ps1 -Version 2.30.27
+pwsh -File bump-version.ps1 -Version X.Y.Z
 pwsh -File release-notes.ps1 -ReleaseRoot D:\release -OutDir D:\release\notes
 ```
 
@@ -85,7 +85,7 @@ Get-FileHash .\Trickster.exe -Algorithm SHA256
 
 - [WinDivert](https://github.com/basil00/WinDivert) — драйвер и библиотека для работы с сетевыми пакетами (встроены в exe; двойная лицензия LGPL v3 / GPL v2, используется LGPL v3).
 - [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — списки целей и шаблоны пакетов (MIT; часть данных восходит к [bol-van/zapret](https://github.com/bol-van/zapret)).
-- Всё остальное — собственный код Trickster; сторонних библиотек и установщиков нет.
+- Всё остальное — собственный код Trickster и данные Flowseal (см. выше); других сторонних библиотек и установщиков нет.
 
 Подробности и полные тексты лицензий — в [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) и папке [`third-party`](third-party).
 

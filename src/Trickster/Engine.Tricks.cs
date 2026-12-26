@@ -222,7 +222,7 @@ namespace Trickster
 			}
 			if (t == 2)
 			{
-				return "без обхода";
+				return "без приёма";
 			}
 			if (t == 3)
 			{
