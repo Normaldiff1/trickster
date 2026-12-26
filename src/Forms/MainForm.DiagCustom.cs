@@ -170,7 +170,55 @@ namespace Trickster
                 if (HotspotSpeedText(0) != "" || HotspotSpeedText(1023) != "" || HotspotSpeedText(1024) != "1 КБ/с"
                     || HotspotSpeedText(1048576) != "1,0 МБ/с" || HotspotSpeedText(1572864) != "1,5 МБ/с")
                     return "feature-ui: FAIL hotspot speed text";
-                return "feature-ui: OK (host normalization, log tail, target table, sha, autostart, google family, ip list, tls probe, hotspot)";
+                // «Поток»: формат чисел, разбор строк движка и релея.
+                if (FlowFmt.Speed(0) != "" || FlowFmt.Speed(1023) != "" || FlowFmt.Speed(1024) != "1 КБ/с"
+                    || FlowFmt.Speed(1048576) != "1,0 МБ/с" || FlowFmt.Speed(1572864) != "1,5 МБ/с" || FlowFmt.Speed(104857600) != "100,0 МБ/с")
+                    return "feature-ui: FAIL flow speed text";
+                if (FlowFmt.Latency(-1) != "—" || FlowFmt.Latency(0) != "0 мс" || FlowFmt.Latency(41.4) != "41 мс" || FlowFmt.Latency(1200) != "1200 мс")
+                    return "feature-ui: FAIL flow latency text";
+                if (FlowBoard.ShortTrick("fake+multisplit+seqovl") != "multisplit"
+                    || FlowBoard.ShortTrick("fake+multisplit (seqovl)") != "multisplit"
+                    || FlowBoard.ShortTrick("fake (www.google.com) + multisplit (seqovl)") != "multisplit"
+                    || FlowBoard.ShortTrick("multisplit+seqovl (681)") != "multisplit"
+                    || FlowBoard.ShortTrick("fake+multidisorder (1, midsld, badseq)") != "multidisorder"
+                    || FlowBoard.ShortTrick("multidisorder (1, midsld)") != "multidisorder"
+                    || FlowBoard.ShortTrick("fake+fakedsplit") != "fakedsplit"
+                    || FlowBoard.ShortTrick("hostfakesplit (www.google.com)") != "hostfakesplit"
+                    || FlowBoard.ShortTrick("hostfakesplit (склейка ClientHello)") != "hostfakesplit"
+                    || FlowBoard.ShortTrick("fake (www.google.com)+multisplit (seqovl)") != "multisplit"
+                    || FlowBoard.ShortTrick("fake (www.google.com)+multidisorder") != "multidisorder"
+                    || FlowBoard.ShortTrick("fake") != "fake"
+                    || FlowBoard.ShortTrick("split-pos 1, midsld, midsld+2") != "split-pos"
+                    || FlowBoard.ShortTrick("своя #101") != "своя #101"
+                    || FlowBoard.ShortTrick("приём не подтвердился, но часть сегментов ушла") != "частично"
+                    || FlowBoard.ShortTrick("без приёма") != "без обхода"
+                    || FlowBoard.ShortTrick("релей") != "релей"
+                    || FlowBoard.ShortTrick("напрямую") != "напрямую"
+                    || FlowBoard.ShortTrick("HTTP: Host в верхнем регистре") != "http")
+                    return "feature-ui: FAIL flow trick short";
+                DateTime now = new DateTime(2026, 12, 27, 1, 0, 0, DateTimeKind.Utc);
+                FlowBoard board = new FlowBoard();
+                board.Feed("Трикстер: youtubei.googleapis.com → fake", now);
+                FlowLane yt = board.Find("youtubei.googleapis.com");
+                if (yt == null || yt.Trick != "fake" || yt.Kind != 0 || yt.Relay) return "feature-ui: FAIL flow feed trick";
+                board.Feed("Трикстер: youtubei.googleapis.com не пробилось fake → переключаюсь на fake+multisplit+seqovl (запомнил за хостом)", now.AddSeconds(1));
+                if (yt.OldTrick != "fake" || yt.Trick != "multisplit" || yt.Kind != 1 || !yt.Hot(now.AddSeconds(2))) return "feature-ui: FAIL flow feed failover";
+                board.Feed("Трикстер: redirector.googlevideo.com — fake не помог дважды, хост без обхода (30 мин, потом проверю снова)", now);
+                FlowLane rd = board.Find("redirector.googlevideo.com");
+                if (rd == null || rd.Trick != "без обхода" || rd.Kind != 4) return "feature-ui: FAIL flow feed off";
+                board.UpdateRelayLive("rr3---sn-jvhnu5g-n8ml.googlevideo.com\t142.250.74.46\t4096\t41\nwww.google.com\t142.250.74.1\t2048\t12\n", now.AddSeconds(3));
+                FlowLane rl = board.Find("rr3---sn-jvhnu5g-n8ml.googlevideo.com");
+                if (rl == null || !rl.Relay || rl.Kind != 2 || rl.Trick != "релей" || rl.Ms < 40 || rl.Ms > 42) return "feature-ui: FAIL flow relay lane";
+                board.Feed("Трикстер: www.google.com → fake", now.AddSeconds(4));
+                FlowLane gg = board.Find("www.google.com");
+                if (gg == null || !gg.Relay || gg.Kind != 2 || gg.Trick != "релей") return "feature-ui: FAIL flow relay keeps lane";
+                board.UpdateRelayLive("", now.AddSeconds(5));
+                if (board.Find("rr3---sn-jvhnu5g-n8ml.googlevideo.com") != null || board.Find("www.google.com") != null) return "feature-ui: FAIL flow relay gone";
+                board.UpdateDirectLive("rr1---sn-test.googlevideo.com\t142.250.74.9\t8192\t1000\n", now.AddSeconds(6));
+                FlowLane dl = board.Find("rr1---sn-test.googlevideo.com");
+                if (dl == null || dl.Relay || dl.Trick != "напрямую" || dl.Kind != 4) return "feature-ui: FAIL flow direct lane";
+                if (FlowBoard.ShortTrick("http") != "http" || FlowBoard.ShortTrick(null) != "") return "feature-ui: FAIL flow empty trick";
+                return "feature-ui: OK (host normalization, log tail, target table, sha, autostart, google family, ip list, tls probe, hotspot, flow)";
             }
             catch (Exception ex) { return "feature-ui: FAIL " + ex.Message; }
         }

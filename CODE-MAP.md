@@ -4,6 +4,8 @@
 
 Нужна, чтобы сразу открывать нужное место, а не искать его grep-ом. После переноса кода на модули — перегенерировать.
 
+Изменения 26–27.12.2026: добавлены `src\Ui\Flow.cs` (`FlowFmt`, `FlowLane`, `FlowStatus`, `FlowBoard`, `FlowTile`, `FlowPowerButton`, `FlowView`), переписаны `src\Forms\MainForm.Pages.Dashboard.cs` и `src\Ui\Theme.cs`; удалены `src\Ui\DashboardControls.cs`, `NavItem`, `GroupLabel`. Остальные размеры и строки в карте — на 2026-12-10.
+
 ## src\Data\GameDb.cs (90 строк)
 
 | строки | размер | тип | имя |
@@ -344,7 +346,9 @@
 | 525–581 | 57 | class | `SlimScroll` |
 | 583–634 | 52 | class | `Ui` |
 
-## src\Ui\DashboardControls.cs (330 строк)
+## src\Ui\DashboardControls.cs (удалён 27.12.2026; было 330 строк — историческая справка)
+
+`HealthSample` теперь в `src\Ui\Flow.cs`; `DashboardEvent`, `MetricCard`, `LatencyChart`, `EventFeed` удалены.
 
 | строки | размер | тип | имя |
 |---|---|---|---|

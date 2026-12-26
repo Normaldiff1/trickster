@@ -458,13 +458,9 @@ if (-not $started) {
             Panel badge = new Panel { Location = new Point(16,24), Size = new Size(56,56), BackColor = Color.Transparent };
             badge.Paint += delegate(object s, PaintEventArgs e)
             {
-                e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
                 // квадрат и буква — по фактическому размеру панели (WinForms масштабирует её под DPI)
                 int side = Math.Max(1, Math.Min(badge.Width, badge.Height)) - 1;
-                var box = new Rectangle(0, 0, side, side);
-                Theme.Card(e.Graphics,box,16,Theme.AccentSoft);
-                Theme.Stroke(e.Graphics,box,16,Theme.Alpha(Theme.Accent,110),1f);
-                Theme.DrawGlyphCentered(e.Graphics, "T", Theme.Display, Theme.Accent, box);
+                FlowView.DrawMascot(e.Graphics, 0, 0, side);
             };
             hero.Controls.Add(badge);
             Ui.Label(hero,"Trickster",Theme.Head,Theme.Text,88,20,360,28);

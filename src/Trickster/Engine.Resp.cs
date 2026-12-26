@@ -128,6 +128,47 @@ namespace Trickster
 			}
 		}
 
+		/// <summary>
+		/// Снимок трафика по хостам для живой панели «Поток»: строки «host\tip\tбайты ответов\tтики последнего ответа».
+		/// Байты — то, что наблюдатель ответов увидел от сервера по обработанным потокам (HandledHosts → RespBytes).
+		/// </summary>
+		internal static string HostTrafficSnapshot()
+		{
+			StringBuilder sb = new StringBuilder();
+			lock (Sync)
+			{
+				foreach (KeyValuePair<string, string> kv in HandledHosts)
+				{
+					long bytes;
+					if (!RespBytes.TryGetValue(kv.Key, out bytes))
+					{
+						continue;
+					}
+					string host = kv.Value;
+					if (string.IsNullOrEmpty(host))
+					{
+						continue;
+					}
+					// ключ потока: srcip:srcport:dstip:dstport
+					string ip = "";
+					int a = kv.Key.IndexOf(':');
+					int b = (a > 0) ? kv.Key.IndexOf(':', a + 1) : -1;
+					int c = kv.Key.LastIndexOf(':');
+					if (a > 0 && b > a && c > b)
+					{
+						ip = kv.Key.Substring(b + 1, c - b - 1);
+					}
+					DateTime last;
+					if (!RespLast.TryGetValue(kv.Key, out last))
+					{
+						last = DateTime.MinValue;
+					}
+					sb.Append(host).Append('\t').Append(ip).Append('\t').Append(bytes).Append('\t').Append(last == DateTime.MinValue ? 0L : last.Ticks).Append('\n');
+				}
+			}
+			return sb.ToString();
+		}
+
 		private static void RespLoop()
 		{
 			byte[] array = new byte[65575];

@@ -960,8 +960,6 @@ namespace Trickster
 
             foreach (StrategyChip c in _chips) if (c != null) c.Enabled = !_engineOwn;
 
-            if (_engineOwn && TricksterEngine.Running)
-                SetSidebarState(true, (_engineTtl == 0 ? "fooling=ts" : "TTL " + _engineTtl) + " · имитаций " + TricksterEngine.FakeCount);
         }
 
         /// <summary>Перебор TTL по ядру хостов: ищем окно, где подделка доходит до DPI.</summary>

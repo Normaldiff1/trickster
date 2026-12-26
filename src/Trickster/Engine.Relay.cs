@@ -84,6 +84,9 @@ namespace Trickster
 
 		private static readonly List<TcpClient> RelayClients = new List<TcpClient>();
 
+		// Установленные соединения релея для живой панели «Поток» (меняется под тем же замком RelayClients).
+		private static readonly List<RelayConn> RelayLive = new List<RelayConn>();
+
 		private static int _relayActive;
 
 		private static long _relayToClient;
@@ -192,6 +195,27 @@ namespace Trickster
 			{
 				return Interlocked.Read(ref _relayToClient);
 			}
+		}
+
+		/// <summary>Снимок живых соединений релея для панели «Поток»: host, ip, байты клиенту, ответ мс (ttfb).</summary>
+		internal static string HotspotRelayLive()
+		{
+			StringBuilder sb = new StringBuilder();
+			lock (RelayClients)
+			{
+				foreach (RelayConn c in RelayLive)
+				{
+					if (c.Host == null)
+					{
+						continue;
+					}
+					long first = Interlocked.Read(ref c.FirstServerTicks);
+					long hello = Interlocked.Read(ref c.HelloTicks);
+					int ttfb = (first == 0 || hello == 0) ? -1 : (int)((first - hello) / 10000);
+					sb.Append(c.Host).Append('\t').Append(c.Ip ?? "").Append('\t').Append(Interlocked.Read(ref c.ToClient)).Append('\t').Append(ttfb).Append('\n');
+				}
+			}
+			return sb.ToString();
 		}
 
 		/// <summary>Домен, который заворачивается на релей (цели Трикстера, кроме голоса и исключений).</summary>
@@ -1470,6 +1494,10 @@ namespace Trickster
 				remote.ReceiveTimeout = 0;
 				remote.SendTimeout = 0;
 				Interlocked.Increment(ref _relayConnected);
+				lock (RelayClients)
+				{
+					RelayLive.Add(conn);
+				}
 				LogRelayOnce("Трикстер: точка доступа — релей: " + host + " → " + (used != null ? used.ToString() : "?"));
 				if (firstN > 0 && used != null)
 				{
@@ -1519,6 +1547,7 @@ namespace Trickster
 			{
 				lock (RelayClients)
 				{
+					RelayLive.Remove(conn);
 					RelayClients.Remove(client);
 					if (remote != null)
 					{

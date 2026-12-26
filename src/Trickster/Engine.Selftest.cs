@@ -1887,6 +1887,62 @@ namespace Trickster
 			{
 				stringBuilder.AppendLine("ok   ключи: 192.168.0.163:35726:142.250.181.195:443 → " + text4 + " (RST/ответы узнают поток по 4-tuple)");
 			}
+			// HandledHosts: живой поток с ответами не исчезает из снимка через 120 с, мёртвые обратные ключи убираются
+			string hhLiveKey = "192.168.0.163:35726:142.250.181.195:443";
+			string hhLiveRev = "142.250.181.195:443:192.168.0.163:35726";
+			string hhDeadKey = "192.168.0.163:35727:142.250.181.195:443";
+			string hhDeadRev = "142.250.181.195:443:192.168.0.163:35727";
+			DateTime hhNow = DateTime.UtcNow;
+			bool hhOk = false;
+			string hhSnap = "";
+			try
+			{
+				lock (Sync)
+				{
+					HandledHosts.Clear();
+					HandledAt.Clear();
+					RespLast.Clear();
+					RespBytes.Clear();
+					RespWant.Clear();
+					RespHead.Clear();
+					HandledHosts[hhLiveKey] = "youtubei.googleapis.com";
+					HandledAt[hhLiveKey] = hhNow.AddSeconds(-300.0);
+					HandledHosts[hhLiveRev] = "youtubei.googleapis.com";
+					RespBytes[hhLiveKey] = 4096L;
+					RespLast[hhLiveKey] = hhNow.AddSeconds(-5.0);
+					HandledHosts[hhDeadKey] = "old.example.com";
+					HandledAt[hhDeadKey] = hhNow.AddSeconds(-300.0);
+					HandledHosts[hhDeadRev] = "old.example.com";
+				}
+				SweepFlowsCore(hhNow);
+				hhSnap = HostTrafficSnapshot();
+				lock (Sync)
+				{
+					hhOk = !HandledAt.ContainsKey(hhLiveKey) && HandledHosts.ContainsKey(hhLiveKey) && HandledHosts.ContainsKey(hhLiveRev)
+						&& !HandledHosts.ContainsKey(hhDeadKey) && !HandledHosts.ContainsKey(hhDeadRev)
+						&& hhSnap.IndexOf("youtubei.googleapis.com\t142.250.181.195\t4096\t", StringComparison.Ordinal) >= 0
+						&& hhSnap.IndexOf("old.example.com", StringComparison.Ordinal) < 0;
+					HandledHosts.Clear();
+					HandledAt.Clear();
+					RespLast.Clear();
+					RespBytes.Clear();
+					RespWant.Clear();
+					RespHead.Clear();
+				}
+			}
+			catch
+			{
+				hhOk = false;
+			}
+			if (!hhOk)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL потоки: HandledHosts чистит живые потоки или копит обратные ключи (снимок: " + hhSnap.Replace("\n", " | ").Replace("\t", " ") + ")");
+			}
+			else
+			{
+				stringBuilder.AppendLine("ok   потоки: HandledHosts держит поток с живыми ответами и убирает мёртвые обратные ключи");
+			}
 			byte[] array48 = new byte[52];
 			array48[0] = 70;
 			array48[2] = (byte)(array48.Length >> 8);

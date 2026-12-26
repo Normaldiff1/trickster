@@ -23,7 +23,7 @@ namespace Trickster
     {
         private const int W = 980;
         private const int H = 660;
-        private const int SidebarW = 224;
+        private const int SidebarW = 66;
         private const int Pad = 24;
 
         // Только для внешнего harness скриншотов: конструктор строит UI, но не запускает
@@ -35,7 +35,7 @@ namespace Trickster
         private readonly string _preset;
 
         private readonly List<Strategy> _strategies = new List<Strategy>();
-        private readonly List<NavItem> _nav = new List<NavItem>();
+        private readonly List<FlowTile> _nav = new List<FlowTile>();
         private readonly List<StrategyChip> _chips = new List<StrategyChip>();
         private readonly Dictionary<string, Panel> _pages = new Dictionary<string, Panel>();
 
@@ -52,7 +52,6 @@ namespace Trickster
         private readonly InfoRow[] _rows = new InfoRow[5];
         private Label _lblSummary;
         private Label _lblStatus;
-        private Label _lblSideState;
         private RichTextBox _log;
         private NotifyIcon _tray;
         private ToolStripMenuItem _miToggle;
@@ -82,7 +81,6 @@ namespace Trickster
 
         // обновления
         private string _packVersion = "0.0.0";
-        private Label _lblVersion;
         private Label _lblUpdateState;
 
         private AccentButton _btnAppUpdate;
@@ -178,7 +176,7 @@ namespace Trickster
             AutoScaleMode = AutoScaleMode.Dpi;
             ClientSize = new Size(W, H);
             // Не масштабируем вручную: при AutoScaleMode.Dpi WinForms увеличит минимум сам
-            MinimumSize = new Size(980, 640);
+            MinimumSize = new Size(980, 660);
             DoubleBuffered = true;
             BackColor = Theme.Shell;
             Font = Theme.Body;
@@ -375,67 +373,34 @@ namespace Trickster
 
         private void BuildSidebar()
         {
-            int y = 100;
-            GroupLabel g1 = new GroupLabel("РАБОЧЕЕ ПРОСТРАНСТВО") { Location = new Point(16, 76), Width = SidebarW - 32 };
-            Controls.Add(g1);
-
+            // Узкая рейка 66 px: иконка и короткая подпись. Маскот и название рисует PaintShell.
             string[][] items = new string[][]
             {
-                new string[] { "home", "Обзор", "home" },
-                new string[] { "lists", "Списки", "lists" },
-                new string[] { "check", "Проверка", "check" },
-                new string[] { "help", "Инструкция", "help" }
+                new string[] { "home", "Поток", "flow", "Поток" },
+                new string[] { "lists", "Списки", "lists", "Списки" },
+                new string[] { "check", "Проверка", "check", "Проверка" },
+                new string[] { "help", "Инструкция", "help", "Инструкция" },
+                new string[] { "engine", "Движок", "engine", "Трикстер" },
+                new string[] { "hotspot", "Точка", "hotspot", "Точка доступа" },
+                new string[] { "diag", "Диагноз", "diag", "Диагностика" },
+                new string[] { "log", "Журнал", "log", "Журнал" },
+                new string[] { "settings", "Настр.", "settings", "Настройки" }
             };
+            int y = 60;
             foreach (string[] it in items)
             {
-                NavItem n = new NavItem(it[0], it[1], it[2]) { Location = new Point(12, y), Width = SidebarW - 24, Height = 30 };
-                n.Click += delegate { ShowPage(n.PageKey); };
-                _nav.Add(n); Controls.Add(n); y += 32;
+                FlowTile t = new FlowTile(it[0], it[1], it[2], it[3]) { Location = new Point(6, y) };
+                t.Click += delegate { ShowPage(t.PageKey); };
+                Hints.Attach(t, it[3]);
+                _nav.Add(t); Controls.Add(t); y += 47;
             }
-
-            GroupLabel g2 = new GroupLabel("СИСТЕМА") { Location = new Point(16, y + 10), Width = SidebarW - 32 };
-            Controls.Add(g2); y += 34;
-            string[][] items2 = new string[][]
+            FlowTile about = new FlowTile("about", "О прогр.", "about", "О программе")
             {
-                new string[] { "engine", "Трикстер", "engine" },
-                new string[] { "hotspot", "Точка доступа", "hotspot" },
-                new string[] { "diag", "Диагностика", "diag" },
-                new string[] { "log", "Журнал", "log" },
-                new string[] { "settings", "Настройки", "settings" },
-                new string[] { "about", "О программе", "about" }
+                Location = new Point(6, H - 12 - 44), Anchor = AnchorStyles.Left | AnchorStyles.Bottom
             };
-            foreach (string[] it in items2)
-            {
-                NavItem n = new NavItem(it[0], it[1], it[2]) { Location = new Point(12, y), Width = SidebarW - 24, Height = 30 };
-                n.Click += delegate { ShowPage(n.PageKey); };
-                _nav.Add(n); Controls.Add(n); y += 32;
-            }
-
-            Panel sideFooter = new Panel
-            {
-                Location = new Point(16, H - 98), Size = new Size(SidebarW - 32, 1),
-                BackColor = Theme.BorderSoft, TabStop = false, Anchor = AnchorStyles.Left | AnchorStyles.Bottom
-            };
-            Controls.Add(sideFooter);
-
-            Panel statusCard = Ui.Card(new Point(12, H - 86), new Size(SidebarW - 24, 48));
-            statusCard.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-            _lblSideState = new Label
-            {
-                AutoSize = false, Location = new Point(12, 6), Size = new Size(SidebarW - 48, 36),
-                ForeColor = Theme.Muted, Font = Theme.Small, BackColor = Theme.Panel, Text = "Трикстер · остановлен\nдвижок выключен"
-            };
-            statusCard.Controls.Add(_lblSideState);
-            Controls.Add(statusCard);
-
-            _lblVersion = new Label
-            {
-                AutoSize = false, Location = new Point(20, H - 30), Size = new Size(SidebarW - 40, 18),
-                ForeColor = Theme.Dim, Font = Theme.Micro, BackColor = Theme.Sidebar, Text = "Trickster",
-                // Только влево и вниз: с Right-якорем подпись растягивалась на всю ширину
-                Anchor = AnchorStyles.Left | AnchorStyles.Bottom
-            };
-            Controls.Add(_lblVersion);
+            about.Click += delegate { ShowPage(about.PageKey); };
+            Hints.Attach(about, "О программе");
+            _nav.Add(about); Controls.Add(about);
 
             _host = new Panel
             {
@@ -458,14 +423,6 @@ namespace Trickster
             btnMin.BringToFront(); btnMax.BringToFront(); btnClose.BringToFront();
         }
 
-        /// <summary>Единый вид карточки статуса в сайдбаре: одна и та же фраза из любого места.</summary>
-        private void SetSidebarState(bool running, string detail)
-        {
-            if (_lblSideState == null) return;
-            _lblSideState.Text = (running ? "Трикстер · работает\n" : "Трикстер · остановлен\n") + detail;
-            _lblSideState.ForeColor = running ? Theme.Ok : Theme.Muted;
-        }
-
         private Panel NewPage(string key)
         {
             Panel p = new LogicalPanel();
@@ -481,11 +438,11 @@ namespace Trickster
         {
             _currentPage = key;
             foreach (KeyValuePair<string, Panel> kv in _pages) kv.Value.Visible = (kv.Key == key);
-            foreach (NavItem n in _nav) { n.Selected = (n.PageKey == key); n.Invalidate(); }
+            foreach (FlowTile n in _nav) n.Selected = (n.PageKey == key);
             if (key == "settings") RefreshAutostartLabel();
             if (key == "profiles") UpdateNetKeyLabel();
             if (key == "custom" && _customArgs != null && _customArgs.Text.Trim().Length == 0) PrefillCustomFromSelected();
-            if (key == "home") { RefreshDashboardLive(); UpdateDashboardChart(); UpdateDashboardEvents(); }
+            if (key == "home") RefreshDashboardLive();
             if (key == "hotspot") ShowHotspotPage(); else HideHotspotPage();
         }
 
@@ -621,12 +578,12 @@ namespace Trickster
 
         private static readonly Color[] Palette = new Color[]
         {
-            Color.FromArgb(88, 214, 141),    // зелёный — исторический основной
-            Color.FromArgb(94, 170, 242),    // лазурный
-            Color.FromArgb(170, 136, 250),   // фиолетовый
-            Color.FromArgb(240, 180, 92),    // янтарный
-            Color.FromArgb(240, 118, 152),   // розовый
-            Color.FromArgb(72, 208, 214)     // циан
+            Color.FromArgb(255, 180, 84),    // янтарный — основной «Потока»
+            Color.FromArgb(111, 227, 161),   // мятный
+            Color.FromArgb(107, 214, 242),   // циан
+            Color.FromArgb(185, 166, 255),   // лавандовый
+            Color.FromArgb(255, 122, 133),   // розовый
+            Color.FromArgb(240, 200, 110)    // золотистый
         };
 
         /// <summary>Порядок акцентов: сначала шесть стандартных, затем «свой» (Palette.Length).</summary>
@@ -756,13 +713,7 @@ namespace Trickster
             using (SolidBrush b = new SolidBrush(Theme.Sidebar)) g.FillRectangle(b, new Rectangle(0, 0, SidebarW, ch));
             Theme.Fill(g, new Rectangle(SidebarW - 1, 0, 1, ch), 0, Theme.BorderSoft);
 
-            Theme.Fill(g, new Rectangle(18, 22, 32, 32), 10, Theme.Accent);
-            Theme.DrawGlyphCentered(g, "T", Theme.Head, Theme.OnAccent, new Rectangle(18, 22, 32, 32));
-            TextRenderer.DrawText(g, "TRICKSTER", Theme.Head, new Rectangle(60, 22, 150, 22), Theme.Text,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-            TextRenderer.DrawText(g, "СЕТЕВАЯ ПАНЕЛЬ  ·  v" + Program.AppVersion,
-                Theme.Micro, new Rectangle(60, 42, 150, 16), Theme.Dim,
-                TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
+            FlowView.DrawMascot(g, 15, 16, 36);
         }
 
         // ------------------------------------------------------------ перетаскивание
@@ -781,7 +732,8 @@ namespace Trickster
             // интерактивные элементы не трогаем: иначе нажатие с протяжкой в шапке (например «Быстрая настройка»)
             // двигает окно, а на отпускании ещё и срабатывает клик
             if (!(c is ButtonBase) && !(c is AccentButton) && !(c is WinButton) && !(c is Swatch) &&
-                !(c is ToggleSwitch) && !(c is TabButton) && !(c is NavItem) && !(c is DarkInput) && !(c is TextBoxBase))
+                !(c is ToggleSwitch) && !(c is TabButton) && !(c is DarkInput) && !(c is TextBoxBase) &&
+                !(c is FlowTile) && !(c is FlowPowerButton))
                 AttachDrag(c);
             foreach (Control child in c.Controls) AttachDragDeep(child);
         }
@@ -1061,7 +1013,6 @@ namespace Trickster
 
         private void UpdateVersionLabel()
         {
-                if (_lblVersion != null) _lblVersion.Text = "Trickster v" + Program.AppVersion;
             Panel p;
             if (_pages.TryGetValue("about", out p)) p.Invalidate();
             if (_shellBitmap != null) { _shellBitmap.Dispose(); _shellBitmap = null; }   // версия в шапке запечена в кэш фона

@@ -392,8 +392,34 @@ namespace Trickster
 				{
 					foreach (string item2 in list2)
 					{
-						HandledHosts.Remove(item2);
 						HandledAt.Remove(item2);
+					}
+				}
+				// HandledHosts чистим отдельно: прямой ключ без HandledAt ещё жив, пока наблюдатель
+				// ответов видит трафик (RespLast), а обратный ключ жив только при живом прямом.
+				List<string> listGone = null;
+				foreach (string item6 in HandledHosts.Keys)
+				{
+					if (HandledAt.ContainsKey(item6) || RespAlive(item6, now))
+					{
+						continue;
+					}
+					string rev = ReverseFlowKeyOf(item6);
+					if (rev != null && (HandledAt.ContainsKey(rev) || RespAlive(rev, now)))
+					{
+						continue;
+					}
+					if (listGone == null)
+					{
+						listGone = new List<string>();
+					}
+					listGone.Add(item6);
+				}
+				if (listGone != null)
+				{
+					foreach (string item7 in listGone)
+					{
+						HandledHosts.Remove(item7);
 					}
 				}
 				foreach (KeyValuePair<string, DateTime> item3 in RespLast)
@@ -437,6 +463,12 @@ namespace Trickster
 			{
 				Flows.Remove(item5);
 			}
+		}
+
+		private static bool RespAlive(string key, DateTime now)
+		{
+			DateTime last;
+			return RespLast.TryGetValue(key, out last) && (now - last).TotalSeconds <= 120.0;
 		}
 
 		private static void MarkDone(string key, Flow fl, bool handled, uint seq, string host)

@@ -9,30 +9,35 @@ namespace Trickster
 {
     internal static class Theme
     {
-        internal static Color AccentHi = Color.FromArgb(119, 228, 163);
-        internal static Color OnAccent = Color.FromArgb(9, 24, 15);
+        internal static Color AccentHi = Color.FromArgb(255, 196, 107);
+        internal static Color OnAccent = Color.FromArgb(26, 18, 6);
         internal static Color BorderFocus { get { return Accent; } }
 
-        // Тёмная тема с холодным «графитовым» фоном и тёплым зелёным акцентом.
-        internal static Color Shell      = Color.FromArgb(9, 13, 12);
-        internal static Color Bg         = Color.FromArgb(14, 19, 17);
-        internal static Color Sidebar    = Color.FromArgb(11, 16, 14);
-        internal static Color Panel      = Color.FromArgb(22, 29, 26);
-        internal static Color PanelHi    = Color.FromArgb(29, 38, 34);
-        internal static Color Field      = Color.FromArgb(12, 18, 15);
-        internal static Color Border     = Color.FromArgb(43, 57, 50);
-        internal static Color BorderSoft = Color.FromArgb(32, 43, 38);
-        internal static Color Text       = Color.FromArgb(237, 245, 240);
-        internal static Color Muted      = Color.FromArgb(155, 171, 163);
-        internal static Color Dim        = Color.FromArgb(134, 152, 143);   // ≥5:1 на Panel и PanelHi — мелкий текст читается
-        internal static Color Accent     = Color.FromArgb(88, 214, 141);
-        internal static Color AccentSoft = Color.FromArgb(32, 72, 52);
-        internal static Color Info       = Color.FromArgb(105, 180, 245);
-        internal static Color Warn       = Color.FromArgb(239, 184, 88);
-        internal static Color Danger     = Color.FromArgb(241, 112, 117);
+        // Тёмная тема «Поток»: графит #0A0C0F, янтарный акцент #FFB454, холодные статусы.
+        internal static Color Shell      = Color.FromArgb(10, 12, 15);
+        internal static Color Bg         = Color.FromArgb(10, 12, 15);
+        internal static Color Sidebar    = Color.FromArgb(12, 15, 19);
+        internal static Color Panel      = Color.FromArgb(15, 19, 24);
+        internal static Color PanelHi    = Color.FromArgb(22, 28, 35);
+        internal static Color Field      = Color.FromArgb(11, 14, 18);
+        internal static Color Border     = Color.FromArgb(34, 44, 55);
+        internal static Color BorderSoft = Color.FromArgb(23, 29, 37);
+        internal static Color Text       = Color.FromArgb(230, 234, 240);
+        internal static Color Muted      = Color.FromArgb(155, 165, 178);
+        internal static Color Dim        = Color.FromArgb(124, 136, 150);   // ≥5:1 на Panel и PanelHi — мелкий текст читается
+        internal static Color Accent     = Color.FromArgb(255, 180, 84);
+        internal static Color AccentSoft = Color.FromArgb(42, 34, 25);
+        internal static Color Info       = Color.FromArgb(107, 214, 242);
+        internal static Color Warn       = Color.FromArgb(255, 180, 84);
+        internal static Color Danger     = Color.FromArgb(255, 122, 122);
+        internal static readonly Color Mint = Color.FromArgb(111, 227, 161);
+        internal static readonly Color Cyan = Color.FromArgb(107, 214, 242);
+        internal static readonly Color Lavender = Color.FromArgb(185, 166, 255);
+        internal static readonly Color Rose = Color.FromArgb(255, 122, 133);
+        internal static readonly Color Gold = Color.FromArgb(240, 200, 110);
         // Старые имена остаются точками совместимости для страниц и обработчиков.
-        // «Всё хорошо» — всегда зелёный, даже если пользователь сменил акцент на розовый.
-        internal static Color Ok { get { return Color.FromArgb(88, 214, 141); } }
+        // «Всё хорошо» — всегда мятный, даже если пользователь сменил акцент на розовый.
+        internal static Color Ok { get { return Color.FromArgb(111, 227, 161); } }
         internal static Color Err { get { return Danger; } }
 
         internal static readonly Font Display = new Font("Segoe UI Semibold", 23f, FontStyle.Bold);
@@ -70,7 +75,7 @@ namespace Trickster
             AccentHi = Mix(baseColor, Color.White, 0.22f);
             AccentSoft = Mix(baseColor, Bg, 0.84f);
             int lum = (baseColor.R * 299 + baseColor.G * 587 + baseColor.B * 114) / 1000;
-            OnAccent = lum > 150 ? Color.FromArgb(10, 13, 12) : Color.FromArgb(250, 252, 251);
+            OnAccent = lum > 150 ? Color.FromArgb(26, 18, 6) : Color.FromArgb(250, 252, 251);
         }
 
         internal static GraphicsPath Round(Rectangle r, int rad)
@@ -173,6 +178,12 @@ namespace Trickster
                         g.DrawLines(pen, new[] { new PointF(x+1*u,y+8*u), new PointF(x+8*u,y+2*u), new PointF(x+15*u,y+8*u) });
                         g.DrawLines(pen, new[] { new PointF(x+3*u,y+7*u), new PointF(x+3*u,y+15*u), new PointF(x+13*u,y+15*u), new PointF(x+13*u,y+7*u) });
                         g.DrawLine(pen, x+7*u, y+15*u, x+7*u, y+10*u); g.DrawLine(pen, x+7*u, y+10*u, x+10*u, y+10*u); g.DrawLine(pen, x+10*u, y+10*u, x+10*u, y+15*u);
+                        break;
+                    case "flow":
+                        g.DrawLine(pen, x + 2 * u, y + 8 * u, x + 12 * u, y + 8 * u);
+                        g.DrawEllipse(pen, x + 13 * u, y + 6.6f * u, 2.8f * u, 2.8f * u);
+                        g.DrawLine(pen, x + 4 * u, y + 16 * u, x + 14 * u, y + 16 * u);
+                        g.DrawEllipse(pen, x + 1.2f * u, y + 14.6f * u, 2.8f * u, 2.8f * u);
                         break;
                     case "strategies":
                         g.DrawLines(pen, new[] { new PointF(x+1*u,y+6*u), new PointF(x+8*u,y+2*u), new PointF(x+15*u,y+6*u), new PointF(x+8*u,y+10*u), new PointF(x+1*u,y+6*u) });

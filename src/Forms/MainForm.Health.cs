@@ -560,8 +560,6 @@ namespace Trickster
                         _engineTtl, TricksterEngine.TargetCount);
                     _lblEngineState.ForeColor = Theme.Ok;
                 }
-                SetSidebarState(true, (_engineTtl == 0 ? "fooling=ts" : "TTL " + _engineTtl) +
-                    " · имитаций " + TricksterEngine.FakeCount);
             }
             UpdateEngineActivity();
 

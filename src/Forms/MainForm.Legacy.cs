@@ -285,7 +285,6 @@ namespace Trickster
                 {
                     _lblStatus.ForeColor = Theme.Ok;
                 }
-                SetSidebarState(true, "движок активен");
                 _tray.Visible = true;
                 _tray.Text = "Trickster: " + name;
                 _miToggle.Text = "Остановить";
@@ -300,7 +299,6 @@ namespace Trickster
                 {
                     _lblStatus.ForeColor = Theme.Muted;
                 }
-                SetSidebarState(false, "движок выключен");
                 _tray.Text = "Trickster";
                 _miToggle.Text = "Запустить";
             }
@@ -620,6 +618,7 @@ namespace Trickster
             int val = 0;
             bool flag = true;
             int num = 0;
+            int accentScheme = 0; // ключа нет → старый акцент сбрасывается один раз (SaveSettings запишет 2)
             int val2 = 0;
             string gameTcp = "1024-65535";
             string gameUdp = "1024-65535";
@@ -803,6 +802,11 @@ namespace Trickster
                         {
                             _accentHex = value26.ToString();
                         }
+                        object valueAccentScheme = registryKey.GetValue("AccentScheme");
+                        if (valueAccentScheme != null)
+                        {
+                            accentScheme = Convert.ToInt32(valueAccentScheme);
+                        }
                         object value27 = registryKey.GetValue("GameMode");
                         if (value27 != null)
                         {
@@ -842,6 +846,9 @@ namespace Trickster
                 }
                 Color color;
                 string hex;
+                // Схема «Поток» (2): янтарный акцент из макета. Старые зелёный/розовый из реестра
+                // не тащим — при первом запуске после обновления акцент один раз станет янтарным.
+                if (accentScheme != 2) { num = 0; _accentHex = ""; }
                 if (num >= Palette.Length && !TryParseHex(_accentHex, out color, out hex))
                 {
                     num = 0;
@@ -1024,6 +1031,7 @@ namespace Trickster
                         }
                         registryKey.SetValue("Accent", _accentIndex);
                         registryKey.SetValue("AccentHex", _accentHex ?? "");
+                        registryKey.SetValue("AccentScheme", 2);
                         registryKey.SetValue("EngineMode", _engineOwn ? 1 : 0);
                         registryKey.SetValue("EngineTtl", _engineTtl);
                         registryKey.SetValue("RstSuppress", _rstSuppress ? 1 : 0);
@@ -1066,7 +1074,7 @@ namespace Trickster
                 "LastStrategy","MinimizeToTray","RepeatOverride","AutoRestart","EngineMode","EngineTtl",
                 "RstSuppress","BadsumFooling","Md5Sig","ShadowLearn","UdpUnknown","AllModes","Sabotage",
                 "VoiceFake","VoiceTrick","Wssize","FakeAckDrop","FakeTsUp","FakeBlob","DohEnabled","AutoIp",
-                "HealthEnabled","AutoFailover","HealthEvery","Accent","AccentHex","GameMode","GameTcp",
+                "HealthEnabled","AutoFailover","HealthEvery","Accent","AccentHex","AccentScheme","GameMode","GameTcp",
                 "GameUdp","Jitter","UdpFakeRepeats","UdpFrag2","UdpFrag2Pos","DesyncStart","DesyncCutoff",
                 "HotspotForward","HotspotCutQuic","HotspotUserOff"
             };
@@ -1104,6 +1112,7 @@ namespace Trickster
                         k.SetValue("HealthEvery", 5);
                         k.SetValue("Accent", 0);
                         k.SetValue("AccentHex", "");
+                        k.SetValue("AccentScheme", 2);
                         k.SetValue("GameMode", 0);
                         k.SetValue("GameTcp", "1024-65535");
                         k.SetValue("GameUdp", "1024-65535");
@@ -1302,10 +1311,7 @@ namespace Trickster
             if (UiPreviewMode)
             {
                 _reallyExit = true;
-                if (_dashboardTimer != null)
-                {
-                    _dashboardTimer.Stop();
-                }
+                if (_flowView != null) _flowView.StopLive();
                 if (_tray != null)
                 {
                     _tray.Visible = false;
@@ -1334,6 +1340,7 @@ namespace Trickster
                 return;
             }
             _cleaned = true;
+            if (_flowView != null) _flowView.StopLive();
             if (UiPreviewMode)
             {
                 if (_tray != null)
