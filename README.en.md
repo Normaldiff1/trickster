@@ -17,7 +17,7 @@
 
 **Trickster** is a small Windows control panel for the built-in "Trickster" network engine: a single executable, a dark Russian-language interface and no installer.
 
-Everything runs locally on your PC. It is not a VPN, does not encrypt traffic, does not hide your IP address and does not send telemetry or personal data. The engine lives inside the same `.exe`, and target lists, techniques and options can be edited right in the window.
+Everything runs locally on your PC. It is not a VPN, does not encrypt traffic, does not hide your IP address, does not collect statistics and does not transmit your data: the only network requests are update checks, list downloads and DNS queries to public services. The engine lives inside the same `.exe`, and target lists, techniques and options can be edited right in the window.
 
 The official source of builds is this repository and its [Releases](https://github.com/Normaldiff1/trickster/releases) section. Files from elsewhere may differ — verify the SHA-256.
 
@@ -28,7 +28,8 @@ The official source of builds is this repository and its [Releases](https://gith
 - **One file.** `Trickster.exe` (about 1 MB) bundles the UI, engine, target lists, packet templates and WinDivert. No installation required.
 - **Overview.** Engine state, Discord / YouTube / Google latency for the last day, week or month, and recent events.
 - **Trickster engine.** Own TCP/UDP processing techniques, per-SNI auto-selection, per-network learning, custom domains, imitation options, RST suppression, MD5 signature and TTL tuning.
-- **Mobile hotspot.** Turn the Windows mobile hotspot on or off with a toggle, set SSID, password and Wi-Fi band, relay traffic of connected devices and drop QUIC.
+- **Mobile hotspot.** The Windows mobile hotspot under Trickster's control: the "Hotspot" toggle at the top of the page turns it on or off (the choice is remembered); right there are the network name (SSID), password and Wi-Fi band — auto, 2.4 or 5 GHz (after switching the band, reconnect the phone). The status shows connected clients, the phone link speed and the current relay speed.
+- **Relay for connected devices.** For sites from the lists Trickster answers DNS queries and accepts TCP 443 from connected devices and passes the traffic through the engine: TLS stays end-to-end with the real certificate, and each host gets its selected technique. Other requests go directly. QUIC from the phone (UDP 443) can be dropped with a toggle so apps switch to TCP straight away. Nothing needs to be configured on the phone — just join the Wi-Fi; both toggles are in the "Для точки доступа" card, and the relay line shows TCP/DNS/QUIC counters, retries and response time.
 - **Check.** TLS reachability checks for Discord, YouTube and Google, A/B comparison with and without the engine, background monitoring with history.
 - **Diagnostics.** Classify a domain issue, probe an IP/SNI, probe your ISP, copy the status or save a report.
 - **Lists.** Updatable target and exclusion lists; your edits in the `user` files are preserved.
