@@ -1,0 +1,9 @@
+# артефакты сборки и локальные ключи
+staging*/
+preview/
+release/
+*.exe
+*.pdb
+*.pfx
+*.token
+key.pem

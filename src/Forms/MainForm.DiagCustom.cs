@@ -1,0 +1,178 @@
+using System;
+using System.Drawing;
+using System.Net;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Windows.Forms;
+
+namespace Trickster
+{
+    internal sealed partial class MainForm
+    {
+        private DarkInput _customDiagHost;
+        private AccentButton _customDiagRun;
+
+        private void AddCustomDiagTools(Panel p)
+        {
+            _customDiagHost = new DarkInput("") { Size = new Size(184,32), Placeholder = "example.com или URL", AccessibleName = "Свой хост для диагностики" };
+            _customDiagRun = new AccentButton("Почему не открывается") { Size = new Size(178,32) };
+            AccentButton copy = new AccentButton("Копировать статус") { Size = new Size(150,32) };
+            AccentButton save = new AccentButton("Сохранить снимок") { Size = new Size(150,32) };
+            _customDiagRun.Click += delegate { RunCustomDiagnose(); };
+            _customDiagHost.Submitted += delegate { RunCustomDiagnose(); };
+            copy.Click += delegate { CopyBriefStatus(); };
+            save.Click += delegate { SaveSnapshot(); };
+            ToolTip tip = new ToolTip();
+            tip.SetToolTip(_customDiagHost, "Домен или URL, например example.com/page");
+            p.Controls.Add(_customDiagHost);
+            p.Controls.Add(_customDiagRun);
+            p.Controls.Add(copy);
+            p.Controls.Add(save);
+            p.Layout += delegate
+            {
+                int width = Math.Max(640, p.ClientSize.Width-Pad*2);
+                float k = Math.Max(1f, p.DeviceDpi / 96f);
+                int gap = (int)Math.Round(8 * k);
+                int rowH = (int)Math.Round(32 * k);
+                int hostWidth = Math.Max(150, (width-3*gap)*28/100);
+                int runWidth = Math.Max(170, (width-3*gap)*26/100);
+                int copyWidth = Math.Max(135, (width-3*gap)*22/100);
+                int saveWidth = Math.Max(135, width-3*gap-hostWidth-runWidth-copyWidth);
+                int y = _diagResultCard.Bottom + (int)Math.Round(12 * k);
+                _customDiagHost.SetBounds(Pad, y, hostWidth, rowH);
+                _customDiagRun.SetBounds(_customDiagHost.Right+gap, y, runWidth, rowH);
+                copy.SetBounds(_customDiagRun.Right+gap, y, copyWidth, rowH);
+                save.SetBounds(copy.Right+gap, y, saveWidth, rowH);
+            };
+        }
+
+        private void RunCustomDiagnose()
+        {
+            string host;
+            if (!TryNormalizeDiagHost(_customDiagHost.Value, out host))
+            {
+                SetDiagState("введи домен или URL без пробелов", Theme.Err);
+                _customDiagHost.FocusInput();
+                return;
+            }
+            if (_probeRunning || _providerProbeRunning) { SetDiagState("сначала дождись активной пробы", Theme.Warn); return; }
+            if (_diagRunning) { SetDiagState("диагностика уже идёт", Theme.Warn); return; }
+            _customDiagHost.Value = host;
+            _diagRunning = true;
+            _customDiagRun.Enabled = false;
+            _customDiagHost.Enabled = false;
+            _diagBox.Clear();
+            SetDiagState("проверяю " + host + "…", Theme.Warn);
+            Append("Диагностика своего хоста: " + host, Theme.Warn);
+            Task.Factory.StartNew(delegate
+            {
+                DiagResult result = null;
+                string failure = null;
+                try
+                {
+                    bool bypassOn = BypassActiveNow();
+                    result = DiagnoseHost(host, bypassOn);
+                }
+                catch (Exception ex) { failure = ex.GetBaseException().Message; }
+                try
+                {
+                    if (IsDisposed || !IsHandleCreated) return;
+                    BeginInvoke((MethodInvoker)delegate
+                    {
+                        _diagRunning = false;
+                        if (_customDiagRun != null) _customDiagRun.Enabled = true;
+                        if (_customDiagHost != null) _customDiagHost.Enabled = true;
+                        if (failure != null || result == null)
+                        {
+                            SetDiagState("проверка не выполнена", Theme.Err);
+                            _diagBox.Text = "Хост: " + host + "\r\nОшибка: " + (failure ?? "нет результата");
+                            ScrollDiagToEnd();
+                            return;
+                        }
+                        PrintDiag(result);
+                        SetDiagState("готово: " + host, result.TlsOk ? Theme.Ok : Theme.Warn);
+                    });
+                }
+                catch (InvalidOperationException) { }
+            });
+        }
+
+        private static bool TryNormalizeDiagHost(string raw, out string host)
+        {
+            host = "";
+            if (string.IsNullOrWhiteSpace(raw)) return false;
+            string value = raw.Trim();
+            Uri uri;
+            string candidate = value.IndexOf("://", StringComparison.Ordinal) >= 0 ? value : "http://" + value;
+            if (!Uri.TryCreate(candidate, UriKind.Absolute, out uri)) return false;
+            host = uri.Host.Trim().TrimEnd('.').ToLowerInvariant();
+            if (host.Length == 0 || host.Length > 253 || Uri.CheckHostName(host) == UriHostNameType.Unknown) return false;
+            return true;
+        }
+
+        internal static string FeatureSelfTest()
+        {
+            try
+            {
+                string host;
+                if (!TryNormalizeDiagHost(" HTTPS://Example.COM:443/a/b?q=1 ", out host) || host != "example.com")
+                    return "feature-ui: FAIL host normalization";
+                if (TryNormalizeDiagHost("http://bad host/path", out host)) return "feature-ui: FAIL invalid host";
+                if (TailLinesFromText("1\r\n2\r\n3\r\n", 2) != "2" + Environment.NewLine + "3" + Environment.NewLine)
+                    return "feature-ui: FAIL tail";
+                System.Collections.Generic.Dictionary<string,string> dates = new System.Collections.Generic.Dictionary<string,string>();
+                AddTrickDate(dates, "host|youtube.com|4|2026-12-11 12:34:56");
+                if (!dates.ContainsKey("host|youtube.com")) return "feature-ui: FAIL trick date parsing";
+                string table = FormatTrickSnapshot(new string[] { "приём: youtube.com → hostfakesplit" }, dates);
+                if (table.IndexOf("12-11 12:34", StringComparison.Ordinal) < 0) return "feature-ui: FAIL target table";
+                string taskXml = "<?xml version=\"1.0\" encoding=\"UTF-16\"?><Task xmlns=\"http://schemas.microsoft.com/windows/2004/02/mit/task\"><Actions><Exec><Command>\"C:\\A&amp;B\\Trickster.exe\"</Command><Arguments>--quiet --start</Arguments></Exec></Actions></Task>";
+                if (!AutostartXmlMatches(taskXml, @"C:\A&B\Trickster.exe")) return "feature-ui: FAIL autostart xml decode";
+                if (AutostartXmlMatches(taskXml, @"C:\Other\Trickster.exe")) return "feature-ui: FAIL autostart xml exe";
+                if (AutostartXmlMatches(taskXml.Replace("--quiet --start", "--start"), @"C:\A&B\Trickster.exe")) return "feature-ui: FAIL autostart xml args";
+                if (!AutostartXmlMatches(taskXml.Replace("--quiet --start", "--QUIET --START"), @"C:\A&B\Trickster.exe")) return "feature-ui: FAIL autostart xml args case";
+                string target = AutostartTargetPath();
+                if (!target.EndsWith("\\Trickster\\app\\Trickster.exe", StringComparison.OrdinalIgnoreCase)
+                    || !AutostartXmlMatches(taskXml.Replace(@"C:\A&amp;B\Trickster.exe", target.Replace("&", "&amp;")), target))
+                    return "feature-ui: FAIL autostart target";
+                string taskTarget = taskXml.Replace(@"C:\A&amp;B\Trickster.exe", target.Replace("&", "&amp;"));
+                if (AutostartNeedsMigrate(null, @"C:\Other\Trickster.exe", target)) return "feature-ui: FAIL autostart migrate null";
+                if (AutostartNeedsMigrate(taskXml.Replace("Trickster.exe", "Other.exe"), @"C:\Other\Trickster.exe", target)) return "feature-ui: FAIL autostart migrate foreign";
+                if (!AutostartNeedsMigrate(taskXml, @"D:\New\Trickster.exe", target)) return "feature-ui: FAIL autostart migrate old task";
+                if (!AutostartNeedsMigrate(taskXml, @"C:\A&B\Trickster.exe", target)) return "feature-ui: FAIL autostart migrate current old";
+                if (AutostartNeedsMigrate(taskTarget, target, target)) return "feature-ui: FAIL autostart migrate target";
+                if (!AutostartNeedsMigrate(taskTarget, @"D:\New\Trickster.exe", target)) return "feature-ui: FAIL autostart migrate new exe";
+                string shaA = new string('a', 64), shaB = new string('b', 64);
+                if (ShaFromBody("## SHA256\n" + shaA + "  Trickster.exe\n") != shaA.ToUpperInvariant()) return "feature-ui: FAIL sha single";
+                if (ShaFromBody("SHA-256 Trickster.exe " + shaA + "\nSHA-256 " + shaB) != shaA.ToUpperInvariant()) return "feature-ui: FAIL sha named";
+                if (ShaFromBody("SHA-256 " + shaA + "\nSHA-256 " + shaB) != null) return "feature-ui: FAIL sha ambiguous";
+                if (ShaFromBody("SHA-256 " + shaA + "\nSHA-256 " + shaA) != shaA.ToUpperInvariant()) return "feature-ui: FAIL sha duplicate";
+                if (!IsGoogleFamily("i.ytimg.com") || !IsGoogleFamily("googlevideo.com") || IsGoogleFamily("notgoogle.com") || IsGoogleFamily("youtube.com.evil.ru"))
+                    return "feature-ui: FAIL google family";
+                System.Collections.Generic.List<string> ipA = new System.Collections.Generic.List<string>(new string[] { "1.2.3.4", "5.6.7.8" });
+                System.Collections.Generic.List<string> ipB = new System.Collections.Generic.List<string>(new string[] { "1.2.3.4", "5.6.7.8" });
+                System.Collections.Generic.List<string> ipC = new System.Collections.Generic.List<string>(new string[] { "1.2.3.4" });
+                if (!SameIpList(ipA, ipB) || SameIpList(ipA, ipC)) return "feature-ui: FAIL same ip list";
+                if (Doh.TlsAlive("not-an-ip", 443, 50, "www.google.com")) return "feature-ui: FAIL tls probe invalid ip";
+                if (Doh.AliveIps(new string[] { "not-an-ip" }, 443, 50, 3, "www.google.com").Count != 0) return "feature-ui: FAIL alive ips invalid ip";
+                string hsErr;
+                if (TricksterEngine.HotspotWifiValid("", "12345678", out hsErr) || TricksterEngine.HotspotWifiValid("My Hotspot", "1234567", out hsErr)
+                    || TricksterEngine.HotspotWifiValid("My Hotspot", new string('x', 64), out hsErr) || TricksterEngine.HotspotWifiValid("My\nHotspot", "12345678", out hsErr)
+                    || !TricksterEngine.HotspotWifiValid("1337CLOUD 0969", "12345678", out hsErr) || !TricksterEngine.HotspotWifiValid("Точка", "пароль123", out hsErr))
+                    return "feature-ui: FAIL hotspot validation";
+                System.Collections.Generic.Dictionary<string, string> hsOut = TricksterEngine.ParseHotspotOutput("state=On\r\nclients=2\r\nssid=1337CLOUD 0969\r\npass=a=b=c\r\nband=2\r\nerror=\r\n");
+                if (hsOut["state"] != "On" || hsOut["clients"] != "2" || hsOut["ssid"] != "1337CLOUD 0969" || hsOut["pass"] != "a=b=c" || hsOut["band"] != "2")
+                    return "feature-ui: FAIL hotspot output parse";
+                if (TricksterEngine.ParseHotspotOutput("").Count != 0 || TricksterEngine.ParseHotspotOutput("  \r\nмусор\r\n").Count != 0)
+                    return "feature-ui: FAIL hotspot output empty";
+                if (TricksterEngine.HotspotParseState("On") != 1 || TricksterEngine.HotspotParseState("off") != 2 || TricksterEngine.HotspotParseState("InTransition") != 3
+                    || TricksterEngine.HotspotParseState("") != 0 || TricksterEngine.HotspotParseState("garbage") != 0)
+                    return "feature-ui: FAIL hotspot state parse";
+                if (HotspotSpeedText(0) != "" || HotspotSpeedText(1023) != "" || HotspotSpeedText(1024) != "1 КБ/с"
+                    || HotspotSpeedText(1048576) != "1,0 МБ/с" || HotspotSpeedText(1572864) != "1,5 МБ/с")
+                    return "feature-ui: FAIL hotspot speed text";
+                return "feature-ui: OK (host normalization, log tail, target table, sha, autostart, google family, ip list, tls probe, hotspot)";
+            }
+            catch (Exception ex) { return "feature-ui: FAIL " + ex.Message; }
+        }
+    }
+}
