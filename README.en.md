@@ -1,0 +1,100 @@
+<p align="center">
+  <img src="docs/logo.png" width="128" alt="Trickster logo">
+</p>
+
+<h1 align="center">Trickster</h1>
+
+<p align="center">
+  <a href="README.md">Русский</a> · <b>English</b>
+</p>
+
+<p align="center">
+  <a href="https://github.com/Normaldiff1/trickster/releases/latest"><img src="https://img.shields.io/github/v/release/Normaldiff1/trickster?style=flat-square" alt="Latest release"></a>
+  <a href="https://github.com/Normaldiff1/trickster/releases"><img src="https://img.shields.io/github/downloads/Normaldiff1/trickster/total?style=flat-square" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Normaldiff1/trickster?style=flat-square" alt="MIT license"></a>
+  <a href="https://github.com/Normaldiff1/trickster"><img src="https://img.shields.io/github/languages/code-size/Normaldiff1/trickster?style=flat-square" alt="Code size"></a>
+</p>
+
+**Trickster** is a small Windows control panel for the built-in "Trickster" network engine: a single executable, a dark Russian-language interface and no installer.
+
+Everything runs locally on your PC. It is not a VPN, does not encrypt traffic, does not hide your IP address and does not send data to third-party servers. The engine lives inside the same `.exe`, and target lists, techniques and options can be edited right in the window.
+
+The official source of builds is this repository and its [Releases](https://github.com/Normaldiff1/trickster/releases) section. Files from elsewhere may differ — verify the SHA-256.
+
+---
+
+### Features
+
+- **One file.** `Trickster.exe` (about 1 MB) bundles the UI, engine, target lists, packet templates and WinDivert. No installation required.
+- **Overview.** Engine state, Discord / YouTube / Google latency for the last day, week or month, and recent events.
+- **Trickster engine.** Own TCP/UDP processing techniques, per-SNI auto-selection, per-network learning, custom domains, imitation options, RST suppression, MD5 signature and TTL tuning.
+- **Mobile hotspot.** Turn the Windows mobile hotspot on or off with a toggle, set SSID, password and Wi-Fi band, relay traffic of connected devices and drop QUIC.
+- **Check.** TLS reachability checks for Discord, YouTube and Google, A/B comparison with and without the engine, background monitoring with history.
+- **Diagnostics.** Classify a domain issue, probe an IP/SNI, probe your ISP, copy the status or save a report.
+- **Lists.** Updatable target and exclusion lists; your edits in the `user` files are preserved.
+- **Log and settings.** Readable log, autostart, minimize to tray, the `Ctrl+Alt+Z` hotkey, accent colours and Quick setup.
+
+### Screenshots
+
+| Overview | Trickster engine |
+|---|---|
+| ![Overview](docs/screenshots/01-home.png) | ![Engine](docs/screenshots/05-engine.png) |
+| **Mobile hotspot** | **Check** |
+| ![Mobile hotspot](docs/screenshots/06-hotspot.png) | ![Check](docs/screenshots/03-check.png) |
+| **Diagnostics** | **Settings** |
+| ![Diagnostics](docs/screenshots/07-diag.png) | ![Settings](docs/screenshots/09-settings.png) |
+
+### Usage
+
+1. Download `Trickster.exe` from the [latest release](https://github.com/Normaldiff1/trickster/releases/latest) and run it as administrator — Windows will not let the app work with network packets otherwise.
+2. Open the "Trickster" page and press **Start**: the engine picks a technique for your network and remembers what works.
+3. If something does not open, check the "Check" or "Diagnostics" pages — they show which stage is failing.
+4. The close button minimizes the app to the tray; use the tray icon menu to quit. `Ctrl+Alt+Z` toggles the engine from any window.
+5. Settings, lists and logs are stored in `C:\ProgramData\Trickster\` (`core` — working files, `user` — your edits). Updates do not overwrite them.
+
+### Building
+
+Requirements: Windows 10/11 x64, .NET Framework 4.8 (part of the OS) and PowerShell 7.
+
+```powershell
+git clone https://github.com/Normaldiff1/trickster.git
+cd trickster
+pwsh -File build.ps1 -OutDir out
+```
+
+The result is `out\Trickster.exe`. The build uses the system `csc.exe` and needs nothing else: sources, lists, templates, WinDivert and the icon are all in the repository.
+
+Bumping the version and generating release notes:
+
+```powershell
+pwsh -File bump-version.ps1 -Version 2.30.27
+pwsh -File release-notes.ps1 -ReleaseRoot D:\release -OutDir D:\release\notes
+```
+
+### Integrity
+
+Every release ships a `SHA256.txt` next to `Trickster.exe`. To verify a download:
+
+```powershell
+Get-FileHash .\Trickster.exe -Algorithm SHA256
+```
+
+The hash is also included in the release description. Built-in self-check: `Trickster.exe --selftest` (does not start the engine or change settings).
+
+### Dependencies
+
+- [WinDivert](https://github.com/basil00/WinDivert) — driver and library for working with network packets (bundled into the exe; dual-licensed LGPL v3 / GPL v2, used under LGPL v3).
+- [Flowseal/zapret-discord-youtube](https://github.com/Flowseal/zapret-discord-youtube) — target lists and packet templates (MIT; part of the data originates from [bol-van/zapret](https://github.com/bol-van/zapret)).
+- Everything else is Trickster's own code; no third-party libraries or installers.
+
+Details and full licence texts are in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md) and the [`third-party`](third-party) folder.
+
+### License
+
+Trickster's own code is released under the [MIT](LICENSE) licence. Third-party components keep their own terms (see above).
+
+### Credits
+
+- [basil00](https://github.com/basil00) — for [WinDivert](https://github.com/basil00/WinDivert).
+- [Flowseal](https://github.com/Flowseal) and [bol-van](https://github.com/bol-van) — for the target lists and packet templates.
+- [romanvht](https://github.com/romanvht) — for the README layout idea in [ByeByeDPI](https://github.com/romanvht/ByeByeDPI).

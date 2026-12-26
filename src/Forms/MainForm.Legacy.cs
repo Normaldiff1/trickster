@@ -176,7 +176,7 @@ namespace Trickster
                 if (_wantRunning && !_engineOwn && !_engineRescueTried)
                 {
                     _engineRescueTried = true;
-                    Append("Обход не поднялся — пробую снова через «Трикстер».", Theme.Warn);
+                    Append("Движок не запустился — пробую снова через «Трикстер».", Theme.Warn);
                     SetEngineMode(true);
                 }
             }
@@ -285,7 +285,7 @@ namespace Trickster
                 {
                     _lblStatus.ForeColor = Theme.Ok;
                 }
-                SetSidebarState(true, "обход активен");
+                SetSidebarState(true, "движок активен");
                 _tray.Visible = true;
                 _tray.Text = "Trickster: " + name;
                 _miToggle.Text = "Остановить";
@@ -300,7 +300,7 @@ namespace Trickster
                 {
                     _lblStatus.ForeColor = Theme.Muted;
                 }
-                SetSidebarState(false, "обход выключен");
+                SetSidebarState(false, "движок выключен");
                 _tray.Text = "Trickster";
                 _miToggle.Text = "Запустить";
             }
@@ -365,11 +365,11 @@ namespace Trickster
                             string text;
                             if (num == TestTargets.Length)
                             {
-                                text = "Все " + num + " целей отвечают — обход работает";
+                                text = "Все " + num + " целей отвечают — движок работает";
                             }
                             else if (num == 0 && warnings == 0)
                             {
-                                text = "Ни одна цель не отвечает — обход не работает";
+                                text = "Ни одна цель не отвечает — движок не работает";
                             }
                             else
                             {
@@ -1318,7 +1318,7 @@ namespace Trickster
                 ShowInTaskbar = false;
                 StripCaption();
                 _tray.Visible = true;
-                _tray.ShowBalloonTip(1500, "Trickster", "Свёрнуто в трей, обход продолжает работать.", ToolTipIcon.Info);
+                _tray.ShowBalloonTip(1500, "Trickster", "Свёрнуто в трей, движок продолжает работать.", ToolTipIcon.Info);
             }
             else if (!_reallyExit)
             {

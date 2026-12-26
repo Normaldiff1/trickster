@@ -48,7 +48,7 @@ namespace Trickster
         private void BuildHotspotPage()
         {
             Panel p = NewPage("hotspot");
-            Ui.Header(p, "Точка доступа", "Интернет на телефоне через Trickster: обход DPI и параметры Wi-Fi точки доступа.");
+            Ui.Header(p, "Точка доступа", "Интернет на телефоне через Trickster: обработка трафика и параметры Wi-Fi точки доступа.");
 
             // --- состояние точки доступа
             Panel hero = Ui.Card(p, Pad, 84, 704, 72);
@@ -133,8 +133,8 @@ namespace Trickster
             // --- обход для точки доступа
             Panel relay = Ui.Card(p, Pad, 364, 704, 184);
             _hotspotRelayCard = relay;
-            Ui.Label(relay, "ОБХОД ДЛЯ ТОЧКИ ДОСТУПА", Theme.Micro, Theme.Dim, 16, 10, 300, 20);
-            _tgHotspot = new ToggleSwitch { Size = new Size(44, 24), AccessibleName = "Обходить трафик точки доступа" };
+            Ui.Label(relay, "ДЛЯ ТОЧКИ ДОСТУПА", Theme.Micro, Theme.Dim, 16, 10, 300, 20);
+            _tgHotspot = new ToggleSwitch { Size = new Size(44, 24), AccessibleName = "Обрабатывать трафик точки доступа" };
             _tgHotspot.ValueChanged += delegate
             {
                 if (_suppress) return;
@@ -144,9 +144,9 @@ namespace Trickster
                 UpdateEngineActivity();
                 UpdateHotspotStatus();
             };
-            Hints.Attach(_tgHotspot, "Перехватывать трафик телефона с точки доступа: цели из списков идут через релей Trickster, остальное — напрямую.");
+            Hints.Attach(_tgHotspot, "Обрабатывать трафик телефона с точки доступа: цели из списков идут через релей Trickster, остальное — напрямую.");
             relay.Controls.Add(_tgHotspot);
-            Ui.Label(relay, "Обходить трафик точки доступа", Theme.Small, Theme.Text, 16, 38, 560, 20);
+            Ui.Label(relay, "Обрабатывать трафик точки доступа", Theme.Small, Theme.Text, 16, 38, 560, 20);
             Ui.Label(relay, "Сайты из списков идут через релей Trickster, остальное — напрямую. Включение поднимает точку доступа Windows.", Theme.Micro, Theme.Dim, 16, 58, 640, 18);
             _tgHotspotCutQuic = new ToggleSwitch { On = _hotspotCutQuic, Size = new Size(44, 24), AccessibleName = "Резать QUIC с телефона" };
             _tgHotspotCutQuic.ValueChanged += delegate
@@ -157,10 +157,10 @@ namespace Trickster
                 SaveSettings();
                 UpdateHotspotStatus();
             };
-            Hints.Attach(_tgHotspotCutQuic, "Отсекать UDP/443 от телефона к целям, чтобы YouTube шёл по TCP через обход. Выключай, только если QUIC у провайдера работает.");
+            Hints.Attach(_tgHotspotCutQuic, "Отсекать UDP/443 от телефона к целям, чтобы YouTube шёл по TCP через движок. Выключай, только если QUIC у провайдера работает.");
             relay.Controls.Add(_tgHotspotCutQuic);
             Ui.Label(relay, "Резать QUIC с телефона (UDP 443)", Theme.Small, Theme.Text, 16, 88, 560, 20);
-            Ui.Label(relay, "YouTube пойдёт по TCP через обход. Выключай, только если QUIC у провайдера работает.", Theme.Micro, Theme.Dim, 16, 108, 640, 18);
+            Ui.Label(relay, "YouTube пойдёт по TCP через движок. Выключай, только если QUIC у провайдера работает.", Theme.Micro, Theme.Dim, 16, 108, 640, 18);
             _lblHotspot = Ui.Label(relay, "", Theme.Small, Theme.Muted, 16, 132, 672, 40);
             relay.Layout += delegate
             {
@@ -422,9 +422,9 @@ namespace Trickster
 			string detail;
 			Color color = Theme.Muted;
 			bool engineOn = HotspotEngineOn();
-			if (!_hotspotForward) detail = "обход для точки доступа выключен";
-			else if (!engineOn) detail = "движок не запущен — обход включится после запуска";
-			else if (!TricksterEngine.HotspotForwardActive) { detail = "обход применится после перезапуска движка"; color = Theme.Warn; }
+			if (!_hotspotForward) detail = "обработка трафика точки доступа выключена";
+			else if (!engineOn) detail = "движок не запущен — обработка включится после запуска";
+			else if (!TricksterEngine.HotspotForwardActive) { detail = "обработка применится после перезапуска движка"; color = Theme.Warn; }
 			else if (TricksterEngine.HotspotUserOff) detail = "точка доступа выключена тумблером — релей не запускается";
 			else if (TricksterEngine.HotspotForwardError != null) { detail = "ошибка: " + TricksterEngine.HotspotForwardError; color = Theme.Warn; }
 			else if (TricksterEngine.HotspotRelayActive)

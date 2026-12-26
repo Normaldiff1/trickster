@@ -27,10 +27,10 @@ namespace Trickster
         {
             Panel p = NewPage("engine");
             p.AutoScroll = true;   // карточка «Свои домены» растёт под длинный результат проверки
-            Ui.Header(p,"Трикстер","Свой DPI-движок: приёмы по SNI, автоподбор и обучение по сетям.");
+            Ui.Header(p,"Трикстер","Собственный движок обработки трафика: приёмы по SNI, автоподбор и обучение по сетям.");
 
             Panel status = Ui.Card(p,Pad,84,704,64);
-            _lblEngineState = Ui.Label(status,"обход остановлен",Theme.Head,Theme.Muted,16,8,420,28);
+            _lblEngineState = Ui.Label(status,"движок остановлен",Theme.Head,Theme.Muted,16,8,420,28);
             _lblEngineState.AutoEllipsis = true;
             _lblEngineAccept = Ui.Label(status, "", Theme.Small, Theme.Dim, 16, 38, 480, 20);
             _btnEngineToggle = new AccentButton("Запустить") { Primary = true, Size = new Size(96,34) };
@@ -127,14 +127,14 @@ namespace Trickster
                 _badsumFooling = _tgBadsum.On;
                 TricksterEngine.BadsumFoolingSetting = _badsumFooling;
                 SaveSettings();
-                SetEngineNotice("badsum-подделка "+(_badsumFooling ? "включена" : "выключена"),Theme.Warn);
+                SetEngineNotice("имитация с неверной суммой "+(_badsumFooling ? "включена" : "выключена"),Theme.Warn);
             };
             Label badsumLabel = Ui.Label("Портить TCP-сумму",Theme.Text,Theme.Small,new Point(14,64),new Size(180,20));
             options.Controls.Add(badsumLabel); options.Controls.Add(_tgBadsum);
 
-            AccentButton fakeBtn = new AccentButton("Параметры подделки…") { Size = new Size(166,28) };
+            AccentButton fakeBtn = new AccentButton("Параметры имитации…") { Size = new Size(166,28) };
             fakeBtn.Click += delegate { OpenFakeDialog(); };
-            Hints.Attach(fakeBtn, "Дополнительные параметры поддельного пакета: сумма, MD5-подпись, UDP.");
+            Hints.Attach(fakeBtn, "Дополнительные параметры служебного пакета: сумма, метка MD5, UDP.");
             options.Controls.Add(fakeBtn);
 
 
@@ -169,7 +169,7 @@ namespace Trickster
                 _md5Sig = _tgMd5Sig.On;
                 TricksterEngine.Md5SigFoolingSetting = _md5Sig;
                 SaveSettings();
-                SetEngineNotice("MD5-подпись в подделках " + (_md5Sig ? "включена — со следующего соединения"
+                SetEngineNotice("Метка MD5 в служебных пакетах " + (_md5Sig ? "включена — со следующего соединения"
                                                                        : "выключена"), Theme.Warn);
             };
             Label md5Label = Ui.Label("MD5-подпись (md5sig)",Theme.Text,Theme.Small,new Point(14,94),new Size(180,20));
@@ -200,7 +200,7 @@ namespace Trickster
                 // Хендл открывается при старте движка: широкий UDP-фильтр на живом трафике
                 // нельзя включать «на лету» без перезапуска — так же, как RST-подавление.
                 SetEngineNotice(_udpUnknown
-                    ? "UDP неизвестных/игр: подделка к целям включится при следующем запуске движка"
+                    ? "UDP неизвестных/игр: обработка к целям включится при следующем запуске движка"
                     : "UDP неизвестных/игр выключен — хендл закроется при перезапуске движка", Theme.Warn);
             };
             Label udpLabel = Ui.Label("UDP неизвестных/игр",Theme.Text,Theme.Small,new Point(14,154),new Size(180,20));
@@ -462,7 +462,7 @@ namespace Trickster
         /// </summary>
         private void RestartForNewTargets()
         {
-            Append("Перезапуск обхода для нового домена.", Theme.Warn);
+            Append("Перезапуск движка для нового домена.", Theme.Warn);
             if (TricksterEngine.Running)
             {
                 StopStrategy(true);
@@ -498,7 +498,7 @@ namespace Trickster
             DialogResult yes = MessageBox.Show(this,
                 "Проверка откроет настоящее TLS-соединение к www.youtube.com:443 (системный DNS, один адрес),\n" +
                 "после рукопожатия отправит немного мусора, чтобы сервер ответил сбросом, и посмотрит,\n" +
-                "отбросил ли движок этот сброс. Обход не меняется, приём хоста не переключается.\n\n" +
+                "отбросил ли движок этот сброс. Настройки движка не меняются, приём хоста не переключается.\n\n" +
                 "Продолжить?",
                 "Проверка подавления RST", MessageBoxButtons.YesNo, MessageBoxIcon.Question,
                 MessageBoxDefaultButton.Button2);
@@ -609,13 +609,13 @@ namespace Trickster
                 if (running)
                 {
                     SetOwnDomainStatus("Добавил «" + domain + "» (поддомены тоже). Всего своих: " + own +
-                                       ". Перезапускаю обход, чтобы применить." + tail, Theme.Ok);
+                                       ". Перезапускаю движок, чтобы применить." + tail, Theme.Ok);
                     RestartForNewTargets();
                 }
                 else
                 {
                     SetOwnDomainStatus("Добавил «" + domain + "» (поддомены тоже). Всего своих: " + own +
-                                       ". Включи обход — домен применится при запуске." + tail, Theme.Warn);
+                                       ". Включи движок — домен применится при запуске." + tail, Theme.Warn);
                 }
             }
             catch (Exception ex)
@@ -645,8 +645,8 @@ namespace Trickster
             DialogResult answer = MessageBox.Show(this,
                 "Сначала системный DNS-запрос для " + domain + ", затем до ЧЕТЫРЁХ соединений TCP/TLS на 443: " +
                 "одно контрольное к 1.1.1.1 (SNI one.one.one.one) и до трёх — к IPv4-адресам " + domain + " с его SNI.\n\n" +
-                "Это активные сетевые запросы к чужим серверам, но не перехват и не изменение трафика.\n" +
-                (bypassActive ? "Сейчас включён обход: проверяется, проходит ли домен с ним, а не режет ли провайдер.\n" : "") +
+                "Это активные сетевые запросы к чужим серверам — проба не меняет трафик.\n" +
+                (bypassActive ? "Сейчас движок включён: проверяется, проходит ли домен с ним.\n" : "") +
                 "Проверка сертификатов включена. Списки и настройки не меняются. Продолжить?",
                 "Проверка домена", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
@@ -703,7 +703,7 @@ namespace Trickster
             StringBuilder sb = new StringBuilder();
             sb.Append(domain).Append(" — ").Append(r.Verdict).Append('.');
             if (bypassActive)
-                sb.Append(" Обход был включён: это проверка «проходит ли с ним», а не «режет ли провайдер».");
+                sb.Append(" Движок был включён: проверка показывает, проходит ли домен с ним.");
             sb.Append('\n').Append("Детали: ").Append(r.Detail).Append('.');
             if (excluded != null)
                 sb.Append('\n').Append(DescribeExclusion(domain, excluded));
@@ -850,7 +850,7 @@ namespace Trickster
             _restartAttempts = 0;
             Thread.Sleep(250);
             if (EngineTargets().Length == 0)
-                Append("Трикстер: списки целей пусты или не прочитались — движку нечего обходить. Проверь папку core\\lists.", Theme.Warn);
+                Append("Трикстер: списки целей пусты или не прочитались — движку не с чем работать. Проверь папку core\\lists.", Theme.Warn);
             string error;
             if (!TricksterEngine.Start(EngineTargets(), pat, _engineTtl, BinDir, Path.Combine(ListsDir, "ipset-all.txt"), out error))
             {
@@ -881,7 +881,7 @@ namespace Trickster
             if (!own)
             {
                 // 2.29: zapret в поставке нет — режим движка единственный и не выключается
-                Append("Обход работает через «Трикстер».", Theme.Dim);
+                Append("Движок «Трикстер» работает.", Theme.Dim);
                 UpdateEngineUi();
                 return;
             }
@@ -919,7 +919,7 @@ namespace Trickster
         internal static string FormatEngineState(DateTime start, long fakes, long quic, long voice, int rstMode, int ttl, int hosts)
         {
             return "активен с " + start.ToString("HH:mm") +
-                   " · подделок " + fakes + " (QUIC " + quic + ", голос " + voice + ") · RST " + (rstMode != 0 ? "подавляю" : "наблюдаю") +
+                   " · имитаций " + fakes + " (QUIC " + quic + ", голос " + voice + ") · RST " + (rstMode != 0 ? "подавляю" : "наблюдаю") +
                    " · " + (ttl > 0 ? "TTL " + ttl : "TTL не изменяется") + " · хостов " + hosts;
         }
 
@@ -938,7 +938,7 @@ namespace Trickster
 
             if (_lblEngineState != null)
             {
-                if (!_engineOwn) { _lblEngineState.Text = "обход остановлен"; _lblEngineState.ForeColor = Theme.Muted; }
+                if (!_engineOwn) { _lblEngineState.Text = "движок остановлен"; _lblEngineState.ForeColor = Theme.Muted; }
                 else if (TricksterEngine.Running)
                 {
                     _engineHardError = false;
@@ -961,7 +961,7 @@ namespace Trickster
             foreach (StrategyChip c in _chips) if (c != null) c.Enabled = !_engineOwn;
 
             if (_engineOwn && TricksterEngine.Running)
-                SetSidebarState(true, (_engineTtl == 0 ? "fooling=ts" : "TTL " + _engineTtl) + " · подделок " + TricksterEngine.FakeCount);
+                SetSidebarState(true, (_engineTtl == 0 ? "fooling=ts" : "TTL " + _engineTtl) + " · имитаций " + TricksterEngine.FakeCount);
         }
 
         /// <summary>Перебор TTL по ядру хостов: ищем окно, где подделка доходит до DPI.</summary>
@@ -1432,7 +1432,7 @@ namespace Trickster
                                 if (fb)
                                     Append("Приём: " + hh + " → " + name + " (запасной: объём не подтверждён)", Theme.Warn);
                                 else if (w == 2)
-                                    Append("Приём: " + host + " → без обхода (открывается без обхода)", Theme.Ok);
+                                    Append("Приём: " + host + " → без обработки (открывается сам)", Theme.Ok);
                                 else
                                     Append("Приём: " + host + " → " + name + " (подобран автоматически)", Theme.Ok);
                             });
@@ -1659,7 +1659,7 @@ namespace Trickster
                                 {
                                     if (_lblEngineState != null)
                                     {
-                                        _lblEngineState.Text = (idx0 == 0 ? "youtube" : "discord") + ": обход не требуется";
+                                        _lblEngineState.Text = (idx0 == 0 ? "youtube" : "discord") + ": движок не требуется";
                                         _lblEngineState.ForeColor = Theme.Ok;
                                     }
                                 });
@@ -1754,7 +1754,7 @@ namespace Trickster
         {
             using (Form dlg = new Form())
             {
-                dlg.Text = "Параметры подделки";
+                dlg.Text = "Параметры имитации";
                 dlg.FormBorderStyle = FormBorderStyle.FixedDialog;
                 dlg.StartPosition = FormStartPosition.CenterParent;
                 dlg.ClientSize = new Size(400, 292);
@@ -1800,7 +1800,7 @@ namespace Trickster
                 blobBtn.Click += delegate { refresh(); };
                 refresh();
 
-                Label hint = Ui.Label("Рекомендации: сдвиг ack 66000 — для Discord Media; TSval = максимум включать при новых блокировках; заготовка tls_google2 — для YouTube/Google, своя — универсальная.", Theme.Muted, Theme.Micro, new Point(16,170), new Size(368,46));
+                Label hint = Ui.Label("Рекомендации: сдвиг ack 66000 — для Discord Media; TSval = максимум включать при новых ограничениях; заготовка tls_google2 — для YouTube/Google, своя — универсальная.", Theme.Muted, Theme.Micro, new Point(16,170), new Size(368,46));
                 hint.AutoSize = false;
                 AccentButton ok = new AccentButton("Сохранить") { Primary = true, Location = new Point(170,238), Size = new Size(110,30) };
                 AccentButton cancel = new AccentButton("Отмена") { Location = new Point(288,238), Size = new Size(96,30) };
@@ -1815,8 +1815,8 @@ namespace Trickster
                     TricksterEngine.FakeTsUp = ts.On;
                     TricksterEngine.FakeBlob = blobVal;
                     SaveSettings();
-                    Append("Подделка: сдвиг ack " + value + ", TSval " + (ts.On ? "максимум" : "обычный") + ", заготовка " + FakeBlobName(blobVal), Theme.Dim);
-                    SetEngineNotice("параметры подделки сохранены", Theme.Dim);
+                    Append("Имитация: сдвиг ack " + value + ", TSval " + (ts.On ? "максимум" : "обычный") + ", заготовка " + FakeBlobName(blobVal), Theme.Dim);
+                    SetEngineNotice("параметры имитации сохранены", Theme.Dim);
                     dlg.Close();
                 };
 

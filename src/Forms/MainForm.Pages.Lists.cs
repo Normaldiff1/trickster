@@ -26,7 +26,7 @@ namespace Trickster
         private void BuildListsPage()
         {
             Panel p = NewPage("lists");
-            Ui.Header(p,"Списки","Домены для обхода: по одному в строке, # — комментарий.");
+            Ui.Header(p,"Списки","Домены для обработки: по одному в строке, # — комментарий.");
             int tabW = 170, gap = 8;
             for (int i=0;i<ListFiles.Length;i++)
             {
@@ -190,7 +190,7 @@ namespace Trickster
         private void BuildGamePage()
         {
             Panel p = NewPage("game");
-            Ui.Header(p,"Игровой фильтр","Найди игру или задай порты вручную — режим применяется к правилам обхода.");
+            Ui.Header(p,"Игровой фильтр","Найди игру или задай порты вручную — режим применяется к правилам обработки.");
             _gameScanCard = Ui.Card(p,Pad,88,704,136);
             Ui.Label(_gameScanCard,"АВТОПОДБОР ПОД ИГРУ",Theme.Dim,Theme.Micro,new Point(16,8),new Size(320,18));
             _btnScan = new AccentButton("Найти запущенную игру") { Primary = true, Location = new Point(16,32), Size = new Size(230,32) };
@@ -463,11 +463,11 @@ namespace Trickster
             _btnTest = new AccentButton("Проверить сейчас") { Primary = true, Location = new Point(Pad,88), Size = new Size(168,34) };
             _btnTest.Click += delegate { RunDpiTest(); };
             p.Controls.Add(_btnTest);
-            _btnAB = new AccentButton("Сравнить с обходом и без") { Location = new Point(Pad+176,88), Size = new Size(240,34) };
+            _btnAB = new AccentButton("Сравнить с движком и без") { Location = new Point(Pad+176,88), Size = new Size(240,34) };
             _btnAB.Click += delegate { RunABTest(); };
             p.Controls.Add(_btnAB);
-            Hints.Attach(_btnAB, "A/B-тест временно выключит обход на несколько секунд и вернёт как было.");
-            Ui.Label(p,"Проверить сейчас не меняет обход",Theme.Small,Theme.Dim,Pad+432,94,272,22).TextAlign = ContentAlignment.MiddleRight;
+            Hints.Attach(_btnAB, "A/B-тест временно выключит движок на несколько секунд и вернёт как было.");
+            Ui.Label(p,"Проверить сейчас не меняет движок",Theme.Small,Theme.Dim,Pad+432,94,272,22).TextAlign = ContentAlignment.MiddleRight;
 
             Panel targets = Ui.Card(p,Pad,136,704,232);
             Ui.Label(targets,"ЦЕЛИ ПРОВЕРКИ",Theme.Micro,Theme.Dim,14,10,260,20);

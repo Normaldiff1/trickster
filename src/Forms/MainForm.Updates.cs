@@ -102,7 +102,7 @@ namespace Trickster
 
                         DialogResult dr = MessageBox.Show(
                             "Вышла новая версия Trickster v" + rel.Version + " (у вас v" + Program.AppVersion + ").\n\n" +
-                            "Обновить сейчас? Программа скачает новый exe, заменит файл и перезапустится — обход продолжится.",
+                            "Обновить сейчас? Программа скачает новый exe, заменит файл и перезапустится — движок продолжит работу.",
                             "Trickster", MessageBoxButtons.YesNo, MessageBoxIcon.Question);
                         if (dr != DialogResult.Yes) { Append("Обновление программы отложено.", Theme.Warn); return; }
 
@@ -453,7 +453,7 @@ if (-not $started) {
         private void BuildAboutPage()
         {
             Panel p = NewPage("about");
-            Ui.Header(p,"О программе","Trickster: собственный движок обхода DPI, списки целей, диагностика и профили сетей.");
+            Ui.Header(p,"О программе","Trickster: собственный движок обработки трафика, списки целей, диагностика и профили сетей.");
             Panel hero = Ui.Card(p,Pad,88,704,112,Theme.Mix(Theme.AccentSoft,Theme.Panel,0.45f));
             Panel badge = new Panel { Location = new Point(16,24), Size = new Size(56,56), BackColor = Color.Transparent };
             badge.Paint += delegate(object s, PaintEventArgs e)
@@ -468,7 +468,7 @@ if (-not $started) {
             };
             hero.Controls.Add(badge);
             Ui.Label(hero,"Trickster",Theme.Head,Theme.Text,88,20,360,28);
-            Ui.Label(hero,"локальная панель управления обходом DPI",Theme.Body,Theme.Muted,88,54,400,24);
+            Ui.Label(hero,"локальная панель управления сетевым движком",Theme.Body,Theme.Muted,88,54,400,24);
             Label heroVer = Ui.Label(hero,"v"+Program.AppVersion,Theme.Head,Theme.Accent,544,24,144,28);
             heroVer.TextAlign = ContentAlignment.MiddleRight; heroVer.Anchor = AnchorStyles.Top | AnchorStyles.Right;
             Label heroCore = Ui.Label(hero,"ядро Trickster",Theme.Small,Theme.Dim,504,56,184,22);
@@ -477,11 +477,11 @@ if (-not $started) {
             Panel pack = Ui.Card(p,Pad,216,344,248);
             Ui.Label(pack,"ДВИЖОК «ТРИКСТЕР»",Theme.Micro,Theme.Dim,16,12,300,20);
             Ui.Label(pack,"Собственные приёмы движка",Theme.Head,Theme.Text,16,44,300,26);
-            Ui.Label(pack,"Собственные TCP-приёмы, md5sig и настройки по доменам. Поставка не содержит внешних обходчиков.",Theme.Small,Theme.Muted,16,82,312,58);
+            Ui.Label(pack,"Собственные приёмы обработки TCP, метка md5sig и настройки по доменам. Никаких внешних утилит в поставке.",Theme.Small,Theme.Muted,16,82,312,58);
             Label corePath = Ui.Label(pack,_baseDir+"\\core",Theme.Mono,Theme.Accent,16,146,312,22);
             corePath.Cursor = Cursors.Hand;
             corePath.Click += delegate { OpenFolder(_baseDir + "\\core"); };
-            Ui.Label(pack,"весь перехват и подделки — код Trickster",Theme.Small,Theme.Dim,16,190,312,36);
+            Ui.Label(pack,"обработка пакетов — код Trickster",Theme.Small,Theme.Dim,16,190,312,36);
 
             Panel data = Ui.Card(p,384,216,344,248);
             Ui.Label(data,"ТВОИ ДАННЫЕ",Theme.Micro,Theme.Dim,16,12,300,20);
@@ -490,7 +490,7 @@ if (-not $started) {
             Label userPath = Ui.Label(data,_userDirForPaint,Theme.Mono,Theme.Accent,16,146,312,22);
             userPath.Cursor = Cursors.Hand;
             userPath.Click += delegate { OpenFolder(UserDir); };
-            Ui.Label(data,"Ctrl+Alt+Z — включить или выключить обход из любого окна.",Theme.Small,Theme.Dim,16,190,312,36);
+            Ui.Label(data,"Ctrl+Alt+Z — включить или выключить движок из любого окна.",Theme.Small,Theme.Dim,16,190,312,36);
 
             Panel updates = Ui.Card(p,Pad,480,704,128);
             Ui.Label(updates,"ОБНОВЛЕНИЯ",Theme.Micro,Theme.Dim,16,10,240,20);

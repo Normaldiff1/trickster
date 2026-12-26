@@ -30,7 +30,7 @@ namespace Trickster
         private void BuildDashboardPage()
         {
             Panel p = NewPage("home");
-            Ui.Header(p,"Обзор","Состояние обхода и качество доступа — в одном окне.");
+            Ui.Header(p,"Обзор","Состояние движка и качество доступа — в одном окне.");
 
             Panel hero = Ui.Card(new Point(Pad,88),new Size(704,72));
             Label heroIcon = Ui.Label("",Theme.Accent,Theme.Display,new Point(16,13),new Size(30,30));
@@ -73,7 +73,7 @@ namespace Trickster
             for (int i=0;i<4;i++) metrics.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,25f));
             metrics.RowStyles.Add(new RowStyle(SizeType.Percent,50f));
             metrics.RowStyles.Add(new RowStyle(SizeType.Percent,50f));
-            string[] names = new[] { "Движок", "TTL", "TCP-подделки", "QUIC-подделки", "Хосты", "IP-цели", "Отказы", "Доступность" };
+            string[] names = new[] { "Движок", "TTL", "TCP-имитации", "QUIC-имитации", "Хосты", "IP-цели", "Отказы", "Доступность" };
             string[] icons = new[] { "engine", "settings", "strategies", "check", "lists", "diag", "warn", "home" };
             for (int i=0;i<8;i++)
             {
@@ -187,11 +187,11 @@ namespace Trickster
             bool running = DashboardEngineRunning();
             bool health = _tgHealth != null && _tgHealth.On;
             Color stateColor = running ? Theme.Ok : Theme.Muted;
-            _lblDashboardState.Text = running ? "Обход активен" : "Обход остановлен";
+            _lblDashboardState.Text = running ? "Движок активен" : "Движок остановлен";
             _lblDashboardState.ForeColor = stateColor;
             _lblDashboardDetail.Text = running
                 ? "Трикстер обрабатывает трафик · счётчики с момента запуска"
-                : "Запусти обход здесь: движок сам подберёт приём";
+                : "Запусти движок здесь: он сам подберёт приём";
             if (_lblDashboardStrategy != null) _lblDashboardStrategy.Text = health ? "монитор · " + _healthEveryMin + " мин" : "монитор выключен";
             if (_btnDashboardToggle != null)
             {
@@ -212,7 +212,7 @@ namespace Trickster
             if (!_engineOwn || !running) ttl = _engineTtl;
             _metricCards[0].Set(running ? "Работает" : "Остановлен", running ? "Трикстер · " + uptime : "движок не запущен", stateColor);
             _metricCards[1].Set(ttl > 0 ? ttl.ToString(CultureInfo.InvariantCulture) : "TS",ttl > 0 ? "фиксированный TTL" : "автоматический TS",ttl > 0 ? Theme.Info : Theme.Text);
-            _metricCards[2].Set(TricksterEngine.FakeCount.ToString("N0",CultureInfo.CurrentCulture),running ? "подделок TCP за сеанс" : "сеанс не идёт",running ? Theme.Text : Theme.Muted);
+            _metricCards[2].Set(TricksterEngine.FakeCount.ToString("N0",CultureInfo.CurrentCulture),running ? "имитаций TCP за сеанс" : "сеанс не идёт",running ? Theme.Text : Theme.Muted);
             _metricCards[3].Set(TricksterEngine.QuicFakeCount.ToString("N0",CultureInfo.CurrentCulture),"UDP 443 · за сеанс",Theme.Text);
             _metricCards[4].Set(TricksterEngine.TargetCount.ToString(CultureInfo.InvariantCulture),"доменов в списке движка",Theme.Text);
             _metricCards[5].Set(TricksterEngine.PrefetchedTargetIps.ToString(CultureInfo.InvariantCulture),"подготовлено адресов",Theme.Text);
@@ -340,6 +340,7 @@ namespace Trickster
 
         private void ReadDashboardEvents()
         {
+            if (UiPreviewMode) return; // превью не читает живой журнал пользователя
             try
             {
                 string path = Path.Combine(_baseDir,"trickster.log");

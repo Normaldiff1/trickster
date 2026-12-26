@@ -249,9 +249,16 @@ namespace Trickster
                         g.DrawLines(pen, new[] { new PointF(x+5.6f*u, y+7.9f*u), new PointF(x+7.4f*u, y+9.7f*u), new PointF(x+10.6f*u, y+6.2f*u) });
                         break;
                     case "hotspot":
-                        g.DrawEllipse(pen, x+6.8f*u, y+10.6f*u, 2.4f*u, 2.4f*u);
-                        g.DrawArc(pen, x+4.5f*u, y+5f*u, 7f*u, 7f*u, 225, 90);
-                        g.DrawArc(pen, x+1.5f*u, y+2f*u, 13f*u, 13f*u, 225, 90);
+                        // Wi-Fi как в Windows: три жирные дуги и залитая точка
+                        using (var wifiPen = new Pen(color, Math.Max(1.4f, 1.6f * u))
+                        { StartCap = LineCap.Round, EndCap = LineCap.Round })
+                        {
+                            g.DrawArc(wifiPen, x + 0.65f * u, y + 3.15f * u, 14.7f * u, 14.7f * u, 216, 108);
+                            g.DrawArc(wifiPen, x + 3.45f * u, y + 5.95f * u, 9.1f * u, 9.1f * u, 208, 124);
+                            g.DrawArc(wifiPen, x + 6.05f * u, y + 8.55f * u, 3.9f * u, 3.9f * u, 204, 132);
+                        }
+                        using (var wifiDot = new SolidBrush(color))
+                            g.FillEllipse(wifiDot, x + 6.7f * u, y + 10.85f * u, 2.6f * u, 2.6f * u);
                         break;
                     case "clock":
                         g.DrawEllipse(pen, x+1.5f*u, y+1.5f*u, 13f*u, 13f*u);

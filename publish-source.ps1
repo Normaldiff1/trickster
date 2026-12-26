@@ -51,7 +51,7 @@ Get-ChildItem -LiteralPath $srcRoot -Recurse -File -Filter '*.cs' | Where-Object
     New-Item -ItemType Directory -Path (Split-Path -Parent $dst) -Force | Out-Null
     Copy-Item -LiteralPath $_.FullName -Destination $dst -Force
 }
-$items = @('core-lists', 'core-data', 'app.ico', 'app.manifest', 'build.ps1', 'bump-version.ps1', 'release-notes.ps1', 'publish-source.ps1', 'README.md', 'CODE-MAP.md', 'RELEASE-POLICY.md')
+$items = @('core-lists', 'core-data', 'app.ico', 'app.manifest', 'build.ps1', 'bump-version.ps1', 'release-notes.ps1', 'publish-source.ps1', 'README.md', 'README.en.md', 'LICENSE', 'THIRD-PARTY-NOTICES.md', 'docs', 'third-party', 'CODE-MAP.md', 'RELEASE-POLICY.md')
 foreach ($it in $items) {
     $from = Join-Path $PSScriptRoot $it
     if (-not (Test-Path -LiteralPath $from)) { throw "Нет файла или каталога для снимка: $it" }

@@ -39,8 +39,8 @@ namespace Trickster
             bool bypassActive = TricksterEngine.Running || (_winws != null && !_winws.HasExited);
             DialogResult answer = MessageBox.Show(this,
                 "Проба провайдера проверит 14 доменов: для каждого — системный DNS и DoH (Cloudflare/Google), TCP 443 и TLS с нужным SNI.\n\n" +
-                "Это активные сетевые запросы к чужим серверам (DNS и до 14 целевых соединений TCP/TLS на 443 плюс HTTPS-запросы к серверам DoH Cloudflare/Google), не перехват и не изменение трафика. Настройки, списки и движок не меняются.\n\n" +
-                (bypassActive ? "Сейчас включён обход — картина будет с обходом, а не «как у провайдера». Для чистой картины останови обход.\n\n" : "") +
+                "Это активные сетевые запросы к чужим серверам (DNS и до 14 целевых соединений TCP/TLS на 443 плюс HTTPS-запросы к серверам DoH Cloudflare/Google) — проба не меняет трафик. Настройки, списки и движок не меняются.\n\n" +
+                (bypassActive ? "Сейчас движок включён — картина будет с ним, а не «как у провайдера». Для чистой картины останови движок.\n\n" : "") +
                 "Отчёт сохранится в папку данных (provider-reports). Продолжить?",
                 "Проба провайдера", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
@@ -100,7 +100,7 @@ namespace Trickster
             _diagBox.SelectionColor = Theme.Accent;
             _diagBox.AppendText("=== Проба провайдера: " + (string.IsNullOrEmpty(rep.NetKey) ? "сеть не определена" : rep.NetKey) + " ===\r\n");
             _diagBox.SelectionColor = Theme.Muted;
-            _diagBox.AppendText(rep.When.ToString("yyyy-MM-dd HH:mm:ss") + (rep.BypassOn ? " · обход включён — картина с обходом" : " · обход выключен") + "\r\n");
+            _diagBox.AppendText(rep.When.ToString("yyyy-MM-dd HH:mm:ss") + (rep.BypassOn ? " · движок включён — картина с движком" : " · движок выключен") + "\r\n");
             foreach (ProviderHostResult h in rep.Hosts)
             {
                 _diagBox.SelectionColor = KindColor(h.Kind);

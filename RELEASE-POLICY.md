@@ -21,7 +21,7 @@
 
 - Репозиторий `Normaldiff1/trickster` (public) хранит снимок исходников каждой версии: тег `vX.Y.Z` = релиз `X.Y.Z`.
 - После сборки пакета: `pwsh -File publish-source.ps1 -Version X.Y.Z` (токен — в `$env:GH_TOKEN` или `-Token`, в файлы и аргументы процессов не пишется; `-DryRun` — собрать снимок локально, показать коммит и тег, без push).
-- В снимок входят: `src/` (только `.cs`), `core-lists/`, `core-data/` (WinDivert и шаблоны — без них сборка нерабочая), `app.ico`, `app.manifest`, `build.ps1`, `bump-version.ps1`, `release-notes.ps1`, `publish-source.ps1`, `README.md`, `CODE-MAP.md`, `RELEASE-POLICY.md`.
+- В снимок входят: `src/` (только `.cs`), `core-lists/`, `core-data/` (WinDivert и шаблоны — без них сборка нерабочая), `app.ico`, `app.manifest`, `build.ps1`, `bump-version.ps1`, `release-notes.ps1`, `publish-source.ps1`, `README.md`, `README.en.md`, `LICENSE`, `THIRD-PARTY-NOTICES.md`, `docs/` (логотип и скриншоты), `third-party/` (тексты лицензий), `CODE-MAP.md`, `RELEASE-POLICY.md`.
 - В репозиторий не попадают: `HANDOVER.md`, `TASK-*.md`, `review/`, `preview/`, `staging*/`, `tools/`, `screenshots/`, старые сборки, ключи и токены.
 - Релиз на GitHub (`Normaldiff1/trickster`, тег `vX.Y.Z`, ассеты `Trickster.exe` и `SHA256.txt`) — по-прежнему только после явного «да» владельца.
 - Уже опубликованный тег не переписывается: повторный запуск для выпущенной версии — только после поднятия версии.

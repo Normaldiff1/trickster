@@ -233,7 +233,7 @@ namespace Trickster
             sb.AppendLine("# Проба провайдера — " + (string.IsNullOrEmpty(rep.NetKey) ? "сеть не определена" : rep.NetKey));
             sb.AppendLine();
             sb.AppendLine("Дата: " + rep.When.ToString("yyyy-MM-dd HH:mm:ss") +
-                " · обход: " + (rep.BypassOn ? "включён (картина с обходом)" : "выключен") +
+                " · движок: " + (rep.BypassOn ? "включён (картина с движком)" : "выключен") +
                 " · хостов: " + rep.Hosts.Count);
             if (rep.Cancelled) sb.AppendLine("Проба прервана — отчёт неполный.");
             sb.AppendLine();
@@ -253,10 +253,10 @@ namespace Trickster
             sb.AppendLine();
             sb.AppendLine("Итог: " + Summary(rep));
             sb.AppendLine();
-            sb.AppendLine("tls-ok — TCP и TLS проходят; tls-fail — TCP открылся, TLS не завершился (сброс, таймаут, ошибка сертификата или протокола — не обязательно DPI по имени);");
+            sb.AppendLine("tls-ok — TCP и TLS проходят; tls-fail — TCP открылся, TLS не завершился (сброс, таймаут, ошибка сертификата или протокола — не обязательно фильтрация по имени);");
             sb.AppendLine("tcp-fail — TCP 443 не открывается (похоже на блокировку по IP); dns-fail — нет адресов ни из системного DNS, ни из DoH.");
             sb.AppendLine("Проверяется только адрес из колонки «проверен IP» (первый из системного DNS, а если он пуст — из DoH).");
-            sb.AppendLine("Проба не доказывает причину: один замер, адрес и имя меняются вместе. Для сравнения выключай обход.");
+            sb.AppendLine("Проба не доказывает причину: один замер, адрес и имя меняются вместе. Для сравнения выключай движок.");
             return sb.ToString();
         }
 

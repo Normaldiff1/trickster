@@ -13,7 +13,7 @@ namespace Trickster
 
             Panel statusCard = Ui.Card(p,Pad,88,704,64);
             Label title = Ui.Label(statusCard,"Быстрый запуск",Theme.Head,Theme.Text,16,8,250,24);
-            title.AccessibleName = "Быстрый запуск обхода";
+            title.AccessibleName = "Быстрый запуск движка";
             _lblStatus = Ui.Label(statusCard,"Состояние проверяется…",Theme.Small,Theme.Muted,16,32,510,20);
             _tgBypass = new ToggleSwitch { Location = new Point(statusCard.Width-62,16), BackColor = Color.Transparent };
             _tgBypass.ValueChanged += delegate { if (_suppress) return; ToggleByUser(); };

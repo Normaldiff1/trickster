@@ -60,7 +60,7 @@ namespace Trickster
                 sb.AppendLine("монитор:          " + (_healthEnabled ? ("вкл, каждые " + _healthEveryMin + " мин") : "выкл"));
                 sb.AppendLine("DoH:              " + (_dohEnabled ? "вкл" : "выкл"));
                 sb.AppendLine("автопоиск IP:     " + (_autoIp ? "вкл (TLS-проба, hosts)" : "выкл"));
-                sb.AppendLine("перехватчик:      " + (TricksterEngine.Running ? ("WinDivert, подделок " + TricksterEngine.FakeCount) : "не запущен"));
+                sb.AppendLine("движок:           " + (TricksterEngine.Running ? ("WinDivert, имитаций " + TricksterEngine.FakeCount) : "не запущен"));
                 sb.AppendLine();
 
                 sb.AppendLine("--- диагностика ---");

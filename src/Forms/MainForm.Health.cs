@@ -530,7 +530,7 @@ namespace Trickster
                     // три раза не поднялся — не крутим бесконечный «старт — смерть»
                     _engineRestartFails = 0;
                         _wantRunning = false;                 // иначе таймер снова поднимал движок (ревью High 4)
-                    Append("Трикстер не поднимается — останавливаю обход. Проверь права администратора и журнал.", Theme.Err);
+                    Append("Трикстер не поднимается — останавливаю движок. Проверь права администратора и журнал.", Theme.Err);
                     EngineFallback.Note("движок трижды не поднялся");
                     StopStrategy(false);
                     return;
@@ -561,7 +561,7 @@ namespace Trickster
                     _lblEngineState.ForeColor = Theme.Ok;
                 }
                 SetSidebarState(true, (_engineTtl == 0 ? "fooling=ts" : "TTL " + _engineTtl) +
-                    " · подделок " + TricksterEngine.FakeCount);
+                    " · имитаций " + TricksterEngine.FakeCount);
             }
             UpdateEngineActivity();
 
@@ -598,7 +598,7 @@ namespace Trickster
             // виденных хостов не считаются. Три хоста должна набрать именно одна 10-минутная серия.
             // 2.29: откатываться некуда — просто фиксируем отказ движка в журнале
             EngineFallback.Note(host + ": приём не подошёл");
-            Append("Трикстер не нашёл приём для " + host + ": этот узел остаётся без обхода.", Theme.Warn);
+            Append("Трикстер не нашёл приём для " + host + ": этот узел остаётся без обработки.", Theme.Warn);
         }
 
         private void HealthTick()
@@ -651,7 +651,7 @@ namespace Trickster
 
             if (_tray != null)
             {
-                _tray.ShowBalloonTip(4000, "Trickster", "Обход не отвечает. Проверь журнал и отчёт движка.", ToolTipIcon.Warning);
+                _tray.ShowBalloonTip(4000, "Trickster", "Движок не отвечает. Проверь журнал и отчёт движка.", ToolTipIcon.Warning);
             }
         }
 
@@ -670,7 +670,7 @@ namespace Trickster
             Ui.Label(card,"ФОНОВЫЙ МОНИТОРИНГ",Theme.Micro,Theme.Dim,16,10,300,20);
             Ui.Label(card,"Опрос Discord и YouTube по расписанию; при обрыве Трикстер сам переключает приёмы.",Theme.Small,Theme.Muted,16,32,660,20);
 
-            Label l1 = Ui.Label(card,"Следить за обходом в фоне",Theme.Body,Theme.Text,16,68,270,24);
+            Label l1 = Ui.Label(card,"Следить за движком в фоне",Theme.Body,Theme.Text,16,68,270,24);
             _tgHealth = new ToggleSwitch { Location = new Point(266,68), BackColor = Color.Transparent };
             _tgHealth.ValueChanged += delegate
             {
@@ -1074,8 +1074,8 @@ namespace Trickster
             _abWasRunning = _wantRunning;
             if (_btnAB != null) _btnAB.Enabled = false;
             if (_btnTest != null) _btnTest.Enabled = false;
-            Append("=== Сравнение: с обходом и без ===", Theme.Warn);
-            SetHealth("сравнение: замер с обходом...", Theme.Warn);
+            Append("=== Сравнение: с движком и без ===", Theme.Warn);
+            SetHealth("сравнение: замер с движком...", Theme.Warn);
 
             Task.Factory.StartNew(delegate
             {
@@ -1090,9 +1090,9 @@ namespace Trickster
                     {
                         Invoke((MethodInvoker)delegate
                         {
-                            Append("Выключаю обход для второго замера...", Theme.Warn);
+                            Append("Выключаю движок для второго замера...", Theme.Warn);
                             StopStrategy(true);
-                            SetHealth("обход временно выключен тестом", Theme.Warn);
+                            SetHealth("движок временно выключен тестом", Theme.Warn);
                         });
                         Thread.Sleep(1800);
                     }
@@ -1106,26 +1106,26 @@ namespace Trickster
                     {
                         BeginInvoke((MethodInvoker)delegate
                         {
-                            Append("С обходом:  dc " + Ms2(dcOn) + ", yt " + Ms2(ytOn) + ", g " + Ms2(gOn), Theme.Text);
-                            Append("Без обхода: dc " + Ms2(dcOff) + ", yt " + Ms2(ytOff) + ", g " + Ms2(gOff), Theme.Text);
+                            Append("С движком:  dc " + Ms2(dcOn) + ", yt " + Ms2(ytOn) + ", g " + Ms2(gOn), Theme.Text);
+                            Append("Без движка: dc " + Ms2(dcOff) + ", yt " + Ms2(ytOff) + ", g " + Ms2(gOff), Theme.Text);
 
                             bool helps = (dcOn > 0 && dcOff < 0) || (ytOn > 0 && ytOff < 0) || (gOn > 0 && gOff < 0);
                             bool useless = dcOn < 0 && dcOff < 0 && ytOn < 0 && ytOff < 0;
 
                             if (helps)
                             {
-                                Append("Итог: обход помогает — без него часть целей недоступна.", Theme.Ok);
-                                SetHealth("итог: обход помогает", Theme.Ok);
+                                Append("Итог: движок помогает — без него часть целей недоступна.", Theme.Ok);
+                                SetHealth("итог: движок помогает", Theme.Ok);
                             }
                             else if (useless)
                             {
-                                Append("Итог: недоступно и с обходом, и без — проблема не в DPI (DNS, сеть или блокировка TCP).", Theme.Err);
-                                SetHealth("итог: проблема не в DPI", Theme.Err);
+                                Append("Итог: недоступно и с движком, и без — проблема не в фильтрации (DNS, сеть или блокировка TCP).", Theme.Err);
+                                SetHealth("итог: проблема не в фильтрации", Theme.Err);
                             }
                             else
                             {
-                                Append("Итог: без обхода тоже работает — на этих целях DPI не мешает.", Theme.Dim);
-                                SetHealth("итог: обход не требуется", Theme.Dim);
+                                Append("Итог: без движка тоже работает — на этих целях ограничений не видно.", Theme.Dim);
+                                SetHealth("итог: движок не требуется", Theme.Dim);
                             }
                         });
                     }
@@ -1286,8 +1286,8 @@ namespace Trickster
             DialogResult answer = MessageBox.Show(this,
                 "Сначала выполняется системный DNS-запрос для discord.com. Затем проба откроет до ЧЕТЫРЁХ соединений TCP/TLS на 443: одно контрольное к 1.1.1.1 " +
                 "(SNI one.one.one.one) и до трёх — к IPv4-адресам discord.com с SNI discord.com.\n\n" +
-                "Это активные сетевые запросы к чужим серверам, но не перехват и не изменение трафика.\n" +
-                (bypassActive ? "Сейчас включён обход трафика; он может повлиять на результат. Для чистого сравнения останови обход перед пробой.\n" : "") +
+                "Это активные сетевые запросы к чужим серверам — проба не меняет трафик.\n" +
+                (bypassActive ? "Сейчас движок включён; он может повлиять на результат. Для чистого сравнения останови движок перед пробой.\n" : "") +
                 "Проверка сертификатов включена. Настройки и списки не меняются. Продолжить?",  
                 "Активная контрольная проба", MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2);
             if (answer != DialogResult.Yes) return;
@@ -1514,7 +1514,7 @@ namespace Trickster
             if (bypassOn)
             {
                 _diagBox.SelectionColor = Theme.Warn;
-                _diagBox.AppendText("примечание:   обход включён — картина искажена, для чистой проверки выключи его\r\n");
+                _diagBox.AppendText("примечание:   движок включён — картина искажена, для чистой проверки выключи его\r\n");
             }
             _diagBox.AppendText("\r\n");
             _diagBox.SelectionColor = _diagBox.ForeColor;
@@ -1582,7 +1582,7 @@ namespace Trickster
                 r.Verdict = r.TcpError.IndexOf("таймаут", StringComparison.OrdinalIgnoreCase) >= 0
                     ? "TCP-соединение на 443 не устанавливается (тихий дроп)"
                     : "RST на этапе TCP";
-                r.Advice = "Провайдер режет сам TCP: обход DPI тут вряд ли поможет, проверь сеть или VPN.";
+                r.Advice = "Провайдер режет сам TCP: движок тут вряд ли поможет, проверь сеть или VPN.";
                 try { tcp.Close(); } catch { }
                 return r;
             }
@@ -1600,13 +1600,13 @@ namespace Trickster
                 r.TlsMs = sw2.ElapsedMilliseconds;
                 if (bypassOn)
                 {
-                    r.Verdict = "TLS проходит — но обход включён, это не чистая проверка";
-                    r.Advice = "Выключи обход (Ctrl+Alt+Z или тумблер) и прогони снова: тогда увидишь реальную блокировку.";
+                    r.Verdict = "TLS проходит — но движок включён, это не чистая проверка";
+                    r.Advice = "Выключи движок (Ctrl+Alt+Z или тумблер) и прогони снова: тогда увидишь реальную картину.";
                 }
                 else
                 {
                     r.Verdict = "блокировки не видно";
-                    r.Advice = "TLS проходит без обхода — значит либо блокировки нет, либо режется не всё (например, только видео).";
+                    r.Advice = "TLS проходит без движка — значит либо ограничений нет, либо режется не всё (например, только видео).";
                 }
                 try { ssl.Close(); } catch { }
             }
@@ -1617,7 +1617,7 @@ namespace Trickster
                     || r.TlsError.IndexOf("сброс", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     r.Verdict = "блокировка по SNI: соединение рвётся после ClientHello";
-            r.Advice = "Помогают приёмы Трикстера с подделкой или фрагментацией ClientHello: fake+multisplit+seqovl, multisplit+seqovl, fake, hostfakesplit. Если обход включён — выключи и повтори, чтобы увидеть чистую картину.";
+            r.Advice = "Помогают приёмы Трикстера с имитацией или фрагментацией ClientHello: fake+multisplit+seqovl, multisplit+seqovl, fake, hostfakesplit. Если движок включён — выключи и повтори, чтобы увидеть чистую картину.";
                 }
                 else if (IsCertProblem(ex))
                 {
@@ -1627,12 +1627,12 @@ namespace Trickster
                 else if (IsUnsupportedProto(ex))
                 {
                     r.Verdict = "не удалось проверить: клиент не согласовал протокол TLS";
-                    r.Advice = "Это ограничение проверки, а не блокировка. Смотри «Проверку DPI» — она работает через другой стек.";
+                    r.Advice = "Это ограничение проверки, а не блокировка. Смотри «Пробу IP / SNI» — она работает через другой стек.";
                 }
                 else if (r.TlsError.IndexOf("таймаут", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     r.Verdict = "тихий дроп после ClientHello";
-                r.Advice = "Трикстер подбирает приёмы сам: при тихом дропе помогают приёмы с подделкой и TTL (fake, fake+multisplit+seqovl, hostfakesplit) и QUIC-подделка. На странице «Трикстер» можно сбросить выученные приёмы.";
+                r.Advice = "Трикстер подбирает приёмы сам: при тихом дропе помогают приёмы с имитацией и TTL (fake, fake+multisplit+seqovl, hostfakesplit) и QUIC-имитация. На странице «Трикстер» можно сбросить выученные приёмы.";
                 }
                 else
                 {
