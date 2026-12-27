@@ -1,10 +1,8 @@
 # Карта кода Trickster
 
-Источник: `src` — файлов 64. Сгенерировано 2026-12-27 04:39 локальным скриптом `tools\make-code-map.ps1` (в публичный снимок не входит; запускать из папки проекта).
+Источник: `src` — файлов 64. Сгенерировано 2026-12-27 09:23 (`tools/make-code-map.ps1`).
 
 Нужна, чтобы сразу открывать нужное место, а не искать его grep-ом. После переноса кода на модули — перегенерировать.
-
-Изменения 26–27.12.2026: добавлены `src\Ui\Flow.cs` (`FlowFmt`, `FlowLane`, `FlowStatus`, `FlowBoard`, `FlowTile`, `FlowPowerButton`, `FlowView`), `src\Ui\Lab.cs` (`TrickStep`, `TrickShow`, `LabStats`, `LabCard`, `LabView`), `src\Forms\MainForm.Pages.Lab.cs` (страница «Приёмы», ключ `lab`) и иконка `lab` в `Theme.DrawIcon`; переписаны `src\Forms\MainForm.Pages.Dashboard.cs` и `src\Ui\Theme.cs`; удалены `src\Ui\DashboardControls.cs`, `NavItem`, `GroupLabel`.
 
 ## src\Data\GameDb.cs (90 строк)
 
@@ -23,30 +21,30 @@
 |---|---|---|---|
 | 23–33 | 11 | class | `Strategy` |
 
-## src\Forms\MainForm.cs (1259 строк)
+## src\Forms\MainForm.cs (1273 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 22–1259 | 1238 | class | `MainForm` |
+| 22–1273 | 1252 | class | `MainForm` |
 
 | строка | блок |
 |---|---|
-| 274 | подсказки |
-| 346 | каркас |
-| 474 | страница 4 |
-| 580 | акцентный цвет |
-| 680 | рисование |
-| 722 | перетаскивание |
-| 773 | страт |
-| 834 | старт |
-| 1025 | списки |
-| 1098 | горячая клавиша |
+| 277 | подсказки |
+| 349 | каркас |
+| 483 | страница 4 |
+| 590 | акцентный цвет |
+| 694 | рисование |
+| 736 | перетаскивание |
+| 787 | страт |
+| 848 | старт |
+| 1039 | списки |
+| 1112 | горячая клавиша |
 
-## src\Forms\MainForm.DiagCustom.cs (268 строк)
+## src\Forms\MainForm.DiagCustom.cs (499 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 11–267 | 257 | class | `MainForm` |
+| 11–498 | 488 | class | `MainForm` |
 
 ## src\Forms\MainForm.Dns.cs (548 строк)
 
@@ -59,24 +57,24 @@
 | 24 | DNS через DoH |
 | 359 | автопоиск рабочих IP |
 
-## src\Forms\MainForm.EngineActivity.cs (178 строк)
+## src\Forms\MainForm.EngineActivity.cs (181 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 10–177 | 168 | class | `MainForm` |
+| 10–180 | 171 | class | `MainForm` |
 
-## src\Forms\MainForm.Health.cs (1750 строк)
+## src\Forms\MainForm.Health.cs (1754 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 23–1749 | 1727 | class | `MainForm` |
-| 995–1010 | 16 | class | `↳ MainForm.DiagResult` |
+| 23–1753 | 1731 | class | `MainForm` |
+| 998–1013 | 16 | class | `↳ MainForm.DiagResult` |
 
 | строка | блок |
 |---|---|
 | 25 | мониторинг здоровья |
-| 714 | профили |
-| 977 | диагностика |
+| 716 | профили |
+| 980 | диагностика |
 
 ## src\Forms\MainForm.Hotkeys.cs (36 строк)
 
@@ -84,11 +82,11 @@
 |---|---|---|---|
 | 5–35 | 31 | class | `MainForm` |
 
-## src\Forms\MainForm.LayoutAudit.cs (88 строк)
+## src\Forms\MainForm.LayoutAudit.cs (132 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 10–87 | 78 | class | `MainForm` |
+| 11–131 | 121 | class | `MainForm` |
 
 ## src\Forms\MainForm.Legacy.cs (1585 строк)
 
@@ -110,11 +108,11 @@
 |---|---|
 | 14 | автообновление списков Flowseal и DNS-списков |
 
-## src\Forms\MainForm.Pages.Build.cs (1259 строк)
+## src\Forms\MainForm.Pages.Build.cs (1262 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 22–1258 | 1237 | class | `MainForm` |
+| 22–1261 | 1240 | class | `MainForm` |
 | 30–57 | 28 | class | `↳ MainForm.BenchResult` |
 
 | строка | блок |
@@ -122,19 +120,19 @@
 | 24 | страница 5 |
 | 26 | страница «Подбор» |
 | 28 | страница «Подбор» |
-| 505 | страница «Свои» |
+| 506 | страница «Свои» |
 
-## src\Forms\MainForm.Pages.Dashboard.cs (90 строк)
-
-| строки | размер | тип | имя |
-|---|---|---|---|
-| 9–89 | 81 | class | `MainForm` |
-
-## src\Forms\MainForm.Pages.Engine.cs (1835 строк)
+## src\Forms\MainForm.Pages.Dashboard.cs (101 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 22–1834 | 1813 | class | `MainForm` |
+| 9–100 | 92 | class | `MainForm` |
+
+## src\Forms\MainForm.Pages.Engine.cs (1836 строк)
+
+| строки | размер | тип | имя |
+|---|---|---|---|
+| 22–1835 | 1814 | class | `MainForm` |
 
 | строка | блок |
 |---|---|
@@ -142,11 +140,11 @@
 | 278 | «Свои домены» (цели движка) |
 | 738 | движок «Трикстер» |
 
-## src\Forms\MainForm.Pages.Help.cs (118 строк)
+## src\Forms\MainForm.Pages.Help.cs (119 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 10–117 | 108 | class | `MainForm` |
+| 10–118 | 109 | class | `MainForm` |
 
 ## src\Forms\MainForm.Pages.Hotspot.cs (605 строк)
 
@@ -164,18 +162,18 @@
 |---|---|---|---|
 | 6–17 | 12 | class | `MainForm` |
 
-## src\Forms\MainForm.Pages.Lists.cs (492 строк)
+## src\Forms\MainForm.Pages.Lists.cs (493 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 22–491 | 470 | class | `MainForm` |
+| 22–492 | 471 | class | `MainForm` |
 
 | строка | блок |
 |---|---|
 | 24 | страница «Списки» |
-| 178 | страница 2 |
-| 180 | страница «Игровой фильтр» |
-| 238 | детект игры |
+| 179 | страница 2 |
+| 181 | страница «Игровой фильтр» |
+| 239 | детект игры |
 
 ## src\Forms\MainForm.Pages.Strategies.cs (138 строк)
 
@@ -183,11 +181,11 @@
 |---|---|---|---|
 | 7–137 | 131 | class | `MainForm` |
 
-## src\Forms\MainForm.Pins.cs (194 строк)
+## src\Forms\MainForm.Pins.cs (195 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 12–193 | 182 | class | `MainForm` |
+| 12–194 | 183 | class | `MainForm` |
 
 | строка | блок |
 |---|---|
@@ -199,11 +197,11 @@
 |---|---|---|---|
 | 15–164 | 150 | class | `MainForm` |
 
-## src\Forms\MainForm.Report.cs (163 строк)
+## src\Forms\MainForm.Report.cs (164 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 22–162 | 141 | class | `MainForm` |
+| 22–163 | 142 | class | `MainForm` |
 
 | строка | блок |
 |---|---|
@@ -467,35 +465,41 @@
 |---|---|---|---|
 | 19–307 | 289 | class | `ShadowLearn` |
 
-## src\Ui\Controls.cs (653 строк)
+## src\Ui\Controls.cs (840 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
 | 12–48 | 37 | class | `LogicalPanel` |
-| 50–101 | 52 | class | `ToggleSwitch` |
-| 103–174 | 72 | class | `SliderBar` |
-| 176–235 | 60 | class | `AccentButton` |
-| 237–294 | 58 | class | `StrategyChip` |
-| 296–328 | 33 | class | `InfoRow` |
-| 330–350 | 21 | class | `WinButton` |
-| 352–387 | 36 | class | `Swatch` |
-| 389–464 | 76 | class | `DarkInput` |
-| 466–497 | 32 | class | `TabButton` |
-| 499–593 | 95 | class | `SlimScroll` |
-| 595–651 | 57 | class | `Ui` |
+| 50–133 | 84 | class | `ToggleSwitch` |
+| 100–116 | 17 | class | `↳ ToggleSwitch.ToggleAccessibleObject` |
+| 137–169 | 33 | class | `ClickAccessibleObject` |
+| 171–274 | 104 | class | `SliderBar` |
+| 225–231 | 7 | class | `↳ SliderBar.SliderAccessibleObject` |
+| 276–361 | 86 | class | `AccentButton` |
+| 363–437 | 75 | class | `StrategyChip` |
+| 439–471 | 33 | class | `InfoRow` |
+| 473–497 | 25 | class | `WinButton` |
+| 499–550 | 52 | class | `Swatch` |
+| 552–646 | 95 | class | `DarkInput` |
+| 648–684 | 37 | class | `TabButton` |
+| 686–780 | 95 | class | `SlimScroll` |
+| 782–838 | 57 | class | `Ui` |
 
-## src\Ui\Flow.cs (1241 строк)
+## src\Ui\Flow.cs (1849 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
 | 11–22 | 12 | class | `HealthSample` |
 | 25–42 | 18 | class | `FlowFmt` |
-| 45–70 | 26 | class | `FlowLane` |
-| 73–512 | 440 | class | `FlowBoard` |
-| 514–522 | 9 | class | `FlowStatus` |
-| 525–601 | 77 | class | `FlowTile` |
-| 604–703 | 100 | class | `FlowPowerButton` |
-| 706–1240 | 535 | class | `FlowView` |
+| 45–72 | 28 | class | `FlowLane` |
+| 75–529 | 455 | class | `FlowBoard` |
+| 531–539 | 9 | class | `FlowStatus` |
+| 542–630 | 89 | class | `FlowTile` |
+| 633–769 | 137 | class | `FlowPowerButton` |
+| 660–688 | 29 | class | `↳ FlowPowerButton.FlowPowerAccessibleObject` |
+| 772–1848 | 1077 | class | `FlowView` |
+| 1676–1724 | 49 | class | `↳ FlowView.FlowAccessibleObject` |
+| 1726–1847 | 122 | class | `↳ FlowView.FlowLaneAccessibleObject` |
 
 ## src\Ui\Hints.cs (143 строк)
 
@@ -508,15 +512,15 @@
 |---|---|
 | 23 | форма |
 
-## src\Ui\Lab.cs (861 строк)
+## src\Ui\Lab.cs (898 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
 | 11–27 | 17 | class | `TrickStep` |
-| 30–196 | 167 | class | `TrickShow` |
-| 199–242 | 44 | class | `LabStats` |
-| 245–330 | 86 | class | `LabCard` |
-| 333–860 | 528 | class | `LabView` |
+| 30–197 | 168 | class | `TrickShow` |
+| 200–243 | 44 | class | `LabStats` |
+| 246–351 | 106 | class | `LabCard` |
+| 354–897 | 544 | class | `LabView` |
 
 ## src\Ui\Theme.cs (296 строк)
 
@@ -524,17 +528,15 @@
 |---|---|---|---|
 | 10–295 | 286 | class | `Theme` |
 
-## src\Ui\UpdateDialog.cs (184 строк)
+## src\Ui\UpdateDialog.cs (185 строк)
 
 | строки | размер | тип | имя |
 |---|---|---|---|
-| 24–183 | 160 | class | `UpdateDialog` |
+| 24–184 | 161 | class | `UpdateDialog` |
 
 ## Что где искать
 
 - движок «Трикстер»: `TricksterEngine` (сегментация, приёмы hfs/fake/multisplit/ALT6, склейка ClientHello, `--selftest`, самоадаптация);
-- поток и приёмы: `src\Ui\Flow.cs` (страница «Поток»: полосы хостов, док, журнал событий), `src\Ui\Lab.cs` (страница «Приёмы»: карточки `TrickShow`, сцена `PaintStage`, `LabStats.Collect`);
-- точка доступа (hotspot-forward): `src\Trickster\Engine.Fwd.cs` (слой FORWARD, NAT-пары из SYN-ACK, подмена адреса на NAT-пару), релей `src\Trickster\Engine.Relay.cs` (DNS + TCP 443, `HandleRelayClient`, `RelayPump`), тумблер `_tgHotspotPower` в `MainForm.Pages.Hotspot.cs`, ключи реестра `HotspotForward`, `HotspotCutQuic`, `HotspotUserOff`;
 - DNS/DoH: класс `Doh` + блок «DNS через DoH» в `MainForm` (запись `hosts`, `doh-pins.txt`);
 - автоподбор/калибровка/страховка: `AutoTuneTricks`, `CalibrateEngine`, `EngineWatchTick`;
 - стратегии и запуск winws: `BatParser`, `Strategy`, блоки «старт», «страт», «обновление программы»;

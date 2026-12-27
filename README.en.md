@@ -43,7 +43,7 @@ The official source of builds is this repository and its [Releases](https://gith
 | ![Stream](docs/screenshots/01-home.png) | ![Tricks](docs/screenshots/02-lab.png) |
 | **Lists** | **Check** |
 | ![Lists](docs/screenshots/03-lists.png) | ![Check](docs/screenshots/04-check.png) |
-| **Help** | **Trickster engine** |
+| **Help** | **Engine** |
 | ![Help](docs/screenshots/05-help.png) | ![Engine](docs/screenshots/06-engine.png) |
 | **Mobile hotspot** | **Diagnostics** |
 | ![Mobile hotspot](docs/screenshots/07-hotspot.png) | ![Diagnostics](docs/screenshots/08-diag.png) |
@@ -55,7 +55,7 @@ The official source of builds is this repository and its [Releases](https://gith
 ### Usage
 
 1. Download `Trickster.exe` from the [latest release](https://github.com/Normaldiff1/trickster/releases/latest) and run it as administrator — Windows will not let the app work with network packets otherwise.
-2. Open the "Trickster" page and press **Start**: the engine picks a technique for your network and remembers what works.
+2. On the "Stream" start page, press the power button at the bottom left (or press `Ctrl+Alt+Z`): the engine picks a technique for your network and remembers what works.
 3. If something does not open, check the "Check" or "Diagnostics" pages — they show which stage is failing.
 4. The close button minimizes the app to the tray; use the tray icon menu to quit. `Ctrl+Alt+Z` toggles the engine from any window.
 5. Settings, lists and logs are stored in `C:\ProgramData\Trickster\` (`core` — working files, `user` — your edits). Updates do not overwrite them.
