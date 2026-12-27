@@ -696,8 +696,8 @@ namespace Trickster
             _lblHealth = Ui.Label(card,"монитор не запускался",Theme.Head,Theme.Muted,350,68,320,28);
             _lblHealth.AutoEllipsis = true;
             _healthTip = new ToolTip();
-            _lblHealthHint = Ui.Label(card,"история и график — на «Обзоре»",Theme.Small,Theme.Dim,350,100,320,20);
-            AccentButton openDashboard = new AccentButton("Открыть дашборд") { Location = new Point(350,130), Size = new Size(160,32) };
+            _lblHealthHint = Ui.Label(card,"история задержек — в health-history.csv",Theme.Small,Theme.Dim,350,100,320,20);
+            AccentButton openDashboard = new AccentButton("Открыть «Поток»") { Location = new Point(350,130), Size = new Size(160,32) };
             openDashboard.Click += delegate { ShowPage("home"); };
             card.Controls.Add(openDashboard);
             card.Layout += delegate
@@ -1634,12 +1634,12 @@ namespace Trickster
                 else if (r.TlsError.IndexOf("таймаут", StringComparison.OrdinalIgnoreCase) >= 0)
                 {
                     r.Verdict = "тихий дроп после ClientHello";
-                r.Advice = "Трикстер подбирает приёмы сам: при тихом дропе помогают приёмы с имитацией и TTL (fake, fake+multisplit+seqovl, hostfakesplit) и QUIC-имитация. На странице «Трикстер» можно сбросить выученные приёмы.";
+                r.Advice = "Трикстер подбирает приёмы сам: при тихом дропе помогают приёмы с имитацией и TTL (fake, fake+multisplit+seqovl, hostfakesplit) и QUIC-имитация. На странице «Движок» можно сбросить выученные приёмы.";
                 }
                 else
                 {
                     r.Verdict = "TLS не проходит: " + r.TlsError;
-                r.Advice = "Приёмы Трикстера подбираются автоматически: сбрось выученные приёмы на странице «Трикстер» и повтори диагностику; подробности — в журнале и отчёте движка.";
+                r.Advice = "Приёмы Трикстера подбираются автоматически: сбрось выученные приёмы на странице «Движок» и повтори диагностику; подробности — в журнале и отчёте движка.";
                 }
             }
             try { tcp.Close(); } catch { }
