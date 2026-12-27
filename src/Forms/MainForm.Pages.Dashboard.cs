@@ -74,9 +74,22 @@ namespace Trickster
                 if (st.Hosts == 0) st.Hosts = 91;
                 if (st.Ttl <= 0) st.Ttl = 15;
                 if (st.Net.Length == 0) st.Net = "192.168.137.0/24";
+                if (_dashboardSamples.Count == 0) SeedDashboardPreview();
             }
+            _flowView.SetHistory(_dashboardSamples);
             _flowView.SetStatus(st);
             _flowView.RefreshNow(UiPreviewMode);
+        }
+
+        // Демо-история для снимков: в превью монитор не запущен, а график должен быть виден.
+        private void SeedDashboardPreview()
+        {
+            int[] dc = new int[] { 180, 174, 190, 205, 198, 182, 176, 188, 214, 232, 208, 196, 185, 178, 192, 204, 188, 180 };
+            int[] yt = new int[] { 210, 205, 222, 238, 226, 214, 208, 219, 246, 268, 240, 228, 218, 209, 224, 236, 220, 212 };
+            int[] go = new int[] { 215, 208, 226, 242, 231, 218, 212, 222, 250, 274, 244, 232, 222, 213, 228, 240, 224, 216 };
+            DateTime now = DateTime.Now;
+            for (int i = 0; i < dc.Length; i++)
+                _dashboardSamples.Add(new HealthSample(now.AddMinutes(-2 * (dc.Length - 1 - i)), dc[i], yt[i], go[i]));
         }
 
         private void RecordDashboardSample(int dc, int yt, int go)

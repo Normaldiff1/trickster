@@ -496,59 +496,6 @@ namespace Trickster
         }
     }
 
-    internal sealed class Swatch : Control
-    {
-        public Color Tint;
-        private bool _selected;
-        public bool Selected
-        {
-            get { return _selected; }
-            set
-            {
-                if (_selected == value) return;
-                _selected = value;
-                Invalidate();
-                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
-            }
-        }
-        public bool Custom;      // ячейка «свой цвет»: когда не выбрана, рисуем плюс
-        private bool _hover;
-
-        public Swatch(Color tint)
-        {
-            Tint = tint; Size = new Size(34,30); Cursor = Cursors.Hand;
-            SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable|ControlStyles.SupportsTransparentBackColor,true);
-            BackColor = Color.Transparent; TabStop = true; AccessibleRole = AccessibleRole.RadioButton;
-        }
-        protected override AccessibleObject CreateAccessibilityInstance()
-        {
-            return new ClickAccessibleObject(this, "Выбрать", delegate { OnClick(EventArgs.Empty); },
-                delegate { return Selected ? AccessibleStates.Checked : AccessibleStates.None; });
-        }
-        protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
-        protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; Invalidate(); }
-        protected override void OnClick(EventArgs e) { base.OnClick(e); Focus(); }
-        protected override void OnKeyDown(KeyEventArgs e) { base.OnKeyDown(e); if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space) { OnClick(EventArgs.Empty); e.Handled = true; } }
-        protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
-        protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
-        protected override void OnPaint(PaintEventArgs e)
-        {
-            var g = e.Graphics; g.SmoothingMode = SmoothingMode.AntiAlias;
-            int u = Math.Max(1,(int)Math.Round(DeviceDpi/96f));
-            var r = new Rectangle(3*u,3*u,Math.Max(4,Width-7*u),Math.Max(4,Height-7*u));
-            Theme.Fill(g,r,7*u,Tint);
-            if (Selected) Theme.Stroke(g,Theme.Text,new Rectangle(1,1,Width-3,Height-3),8*u,1.5f);
-            else if (_hover || Focused) Theme.Stroke(g,Theme.Muted,new Rectangle(1,1,Width-3,Height-3),8*u,1f);
-            if (!Selected && Custom)
-            {
-                // Свободная ячейка палитры: плюс, а не пустой квадрат.
-                Theme.DrawText(g,"+",Theme.Head,Theme.Text,ClientRectangle,
-                    TextFormatFlags.HorizontalCenter|TextFormatFlags.VerticalCenter);
-            }
-            if (Selected) using (var pen = new Pen(Theme.Field,1.6f)) g.DrawLines(pen,new[]{new Point(9*u,Height/2),new Point(Width/2-1*u,Height-10*u),new Point(Width-8*u,8*u)});
-        }
-    }
-
     internal sealed class DarkInput : Control
     {
         private readonly TextBox _box;

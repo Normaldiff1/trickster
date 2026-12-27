@@ -9,8 +9,8 @@ namespace Trickster
 {
     internal static class Theme
     {
-        internal static Color AccentHi = Color.FromArgb(255, 196, 107);
-        internal static Color OnAccent = Color.FromArgb(26, 18, 6);
+        internal static readonly Color AccentHi = Color.FromArgb(255, 196, 107);
+        internal static readonly Color OnAccent = Color.FromArgb(26, 18, 6);
         internal static Color BorderFocus { get { return Accent; } }
 
         // Тёмная тема «Поток»: графит #0A0C0F, янтарный акцент #FFB454, холодные статусы.
@@ -25,8 +25,8 @@ namespace Trickster
         internal static Color Text       = Color.FromArgb(230, 234, 240);
         internal static Color Muted      = Color.FromArgb(155, 165, 178);
         internal static Color Dim        = Color.FromArgb(124, 136, 150);   // ≥5:1 на Panel и PanelHi — мелкий текст читается
-        internal static Color Accent     = Color.FromArgb(255, 180, 84);
-        internal static Color AccentSoft = Color.FromArgb(42, 34, 25);
+        internal static readonly Color Accent     = Color.FromArgb(255, 180, 84);
+        internal static readonly Color AccentSoft = Color.FromArgb(42, 34, 25);
         internal static Color Info       = Color.FromArgb(107, 214, 242);
         internal static Color Warn       = Color.FromArgb(255, 180, 84);
         internal static Color Danger     = Color.FromArgb(255, 122, 122);
@@ -36,7 +36,7 @@ namespace Trickster
         internal static readonly Color Rose = Color.FromArgb(255, 122, 133);
         internal static readonly Color Gold = Color.FromArgb(240, 200, 110);
         // Старые имена остаются точками совместимости для страниц и обработчиков.
-        // «Всё хорошо» — всегда мятный, даже если пользователь сменил акцент на розовый.
+        // «Всё хорошо» — всегда мятный, не зависит от акцента.
         internal static Color Ok { get { return Color.FromArgb(111, 227, 161); } }
         internal static Color Err { get { return Danger; } }
 
@@ -62,20 +62,6 @@ namespace Trickster
         internal static Color Alpha(Color c, int alpha)
         {
             return Color.FromArgb(Math.Max(0, Math.Min(255, alpha)), c);
-        }
-
-        /// <summary>
-        /// Ставит акцентный цвет и все производные от него: светлый вариант для наведения,
-        /// мягкий фон для чипов и цвет текста на заливке. Вызывается страницей настроек;
-        /// оттенки не хранятся отдельно, поэтому палитра не может «разъехаться».
-        /// </summary>
-        internal static void SetAccent(Color baseColor)
-        {
-            Accent = baseColor;
-            AccentHi = Mix(baseColor, Color.White, 0.22f);
-            AccentSoft = Mix(baseColor, Bg, 0.84f);
-            int lum = (baseColor.R * 299 + baseColor.G * 587 + baseColor.B * 114) / 1000;
-            OnAccent = lum > 150 ? Color.FromArgb(26, 18, 6) : Color.FromArgb(250, 252, 251);
         }
 
         internal static GraphicsPath Round(Rectangle r, int rad)

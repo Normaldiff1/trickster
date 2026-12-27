@@ -94,13 +94,6 @@ namespace Trickster
         private Label _lblHotkey;
         private bool _hotkeyOk;
 
-        // акцент
-        private readonly List<Swatch> _swatches = new List<Swatch>();
-        private Swatch _customSwatch;
-        private DarkInput _accentInput;
-        private int _accentIndex;
-        private string _accentHex = "";              // свой цвет в виде FFB454; пусто — стандартный
-
         // игровой фильтр
         private int _gameMode;                       // 0 выкл, 1 tcp+udp, 2 tcp, 3 udp
         private string _gameTcp = "1024-65535";
@@ -485,7 +478,7 @@ namespace Trickster
         private void BuildSettingsPage()
         {
             Panel p = NewPage("settings");
-            Ui.Header(p,"Настройки","Системное поведение, параметры обработки трафика и внешний вид.");
+            Ui.Header(p,"Настройки","Системное поведение и параметры обработки трафика.");
         AccentButton quick = new AccentButton("Быстрая настройка") { Size = new Size(180,32), Location = new Point(554,48) };
         quick.Click += delegate
         {
@@ -521,31 +514,7 @@ namespace Trickster
             };
             tuning.Controls.Add(_slRepeat);
 
-            Panel appearance = Ui.Card(p,Pad,340,704,104);
-            Ui.Label(appearance,"АКЦЕНТНЫЙ ЦВЕТ",Theme.Micro,Theme.Dim,16,8,160,20);
-            Ui.Label(appearance,"6 стандартных или свой HEX",Theme.Micro,Theme.Dim,190,8,420,20);
-            for (int i=0;i<Palette.Length;i++)
-            {
-                int idx = i;
-                Swatch sw = new Swatch(Palette[i]) { Location = new Point(16+i*42,30), AccessibleName = AccentNames[i] };
-                sw.Click += delegate { ApplyAccent(idx); };
-                _swatches.Add(sw); appearance.Controls.Add(sw);
-            }
-            _customSwatch = new Swatch(ParseHex(_accentHex, Theme.Dim)) { Location = new Point(16+Palette.Length*42,30) };
-            _customSwatch.Custom = true;
-            _customSwatch.AccessibleName = "Свой цвет";
-            _customSwatch.Click += delegate { ApplyAccent(Palette.Length); };
-            _swatches.Add(_customSwatch); appearance.Controls.Add(_customSwatch);
-
-            _accentInput = new DarkInput(_accentHex) { Location = new Point(16,64), Size = new Size(120,30), Placeholder = "FFB454", AccessibleName = "Свой цвет акцента (HEX)" };
-            _accentInput.Submitted += delegate { ApplyCustomAccent(); };
-            appearance.Controls.Add(_accentInput);
-            AccentButton accentApply = new AccentButton("Применить") { Location = new Point(146,64), Size = new Size(120,30) };
-            accentApply.Click += delegate { ApplyCustomAccent(); };
-            appearance.Controls.Add(accentApply);
-            Ui.Label(appearance,"свой: 6 знаков без «#», например FFB454",Theme.Micro,Theme.Dim,280,68,400,20);
-
-            Panel dns = Ui.Card(p,Pad,452,704,148);
+            Panel dns = Ui.Card(p,Pad,340,704,148);
             Ui.Label(dns,"DNS И ДОСТУП",Theme.Micro,Theme.Dim,16,8,300,20);
             _tgDoh = MakeSettingToggle(dns,"Свои DNS-ответы (DoH + hosts)",26);
             _tgDoh.ValueChanged += delegate
@@ -580,115 +549,11 @@ namespace Trickster
             p.Layout += delegate
             {
                 int width = Math.Max(320,p.ClientSize.Width-Pad*2);
-                system.Width = width; tuning.Width = width; appearance.Width = width; dns.Width = width;
+                system.Width = width; tuning.Width = width; dns.Width = width;
                 _slRepeat.Width = Math.Max(220,tuning.ClientSize.Width-32);
                 _lblDohState.Width = Math.Max(240,dns.ClientSize.Width-32);
             quick.Location = new Point(Math.Max(16,p.ClientSize.Width-Pad-quick.Width),48);
             };
-        }
-
-        // ------------------------------------------------------- акцентный цвет
-
-        private static readonly Color[] Palette = new Color[]
-        {
-            Color.FromArgb(255, 180, 84),    // янтарный — основной «Потока»
-            Color.FromArgb(111, 227, 161),   // мятный
-            Color.FromArgb(107, 214, 242),   // циан
-            Color.FromArgb(185, 166, 255),   // лавандовый
-            Color.FromArgb(255, 122, 133),   // розовый
-            Color.FromArgb(240, 200, 110)    // золотистый
-        };
-        private static readonly string[] AccentNames = new string[]
-        {
-            "Янтарный", "Мятный", "Циан", "Лавандовый", "Розовый", "Золотистый"
-        };
-
-        /// <summary>Порядок акцентов: сначала шесть стандартных, затем «свой» (Palette.Length).</summary>
-        private void ApplyAccent(int index)
-        {
-            if (index < 0 || index > Palette.Length) index = 0;
-            _accentIndex = index;
-
-            Color baseColor;
-            if (index >= Palette.Length)
-            {
-                baseColor = ParseHex(_accentHex, Palette[0]);
-                if (_customSwatch != null) _customSwatch.Tint = baseColor;
-            }
-            else
-            {
-                baseColor = Palette[index];
-                if (_customSwatch != null) _customSwatch.Tint = ParseHex(_accentHex, Theme.Dim);
-            }
-
-            Theme.SetAccent(baseColor);
-            if (_shellBitmap != null) { _shellBitmap.Dispose(); _shellBitmap = null; }   // кэш фона под старый акцент
-            for (int i = 0; i < _swatches.Count; i++)
-            {
-                _swatches[i].Selected = (i == index);
-                _swatches[i].Invalidate();
-            }
-            if (_accentInput != null)
-            {
-                _accentInput.Invalid = false;
-                if (!_accentInput.Focused) _accentInput.Value = _accentHex ?? "";
-            }
-            InvalidateAll(this);
-            if (_ready) SaveSettings();
-        }
-
-        private void ApplyCustomAccent()
-        {
-            string raw = (_accentInput == null ? _accentHex : _accentInput.Value) ?? "";
-            Color c;
-            string hex;
-            if (!TryParseHex(raw, out c, out hex))
-            {
-                if (_accentInput != null) { _accentInput.Invalid = true; _accentInput.Invalidate(); }
-                Append("Акцент: не понял цвет «" + raw.Trim() + "» — нужен HEX из 6 знаков, например FFB454.", Theme.Warn);
-                return;
-            }
-            _accentHex = hex;
-            if (_accentInput != null) { _accentInput.Invalid = false; _accentInput.Invalidate(); }
-            ApplyAccent(Palette.Length);
-            Append("Акцент: свой цвет #" + hex, Theme.Ok);
-        }
-
-        /// <summary>Разбор «22D3EE», «#22D3EE» и «0x22D3EE»; всё остальное — ошибка.</summary>
-        private static bool TryParseHex(string raw, out Color color, out string hex)
-        {
-            color = Color.Empty;
-            hex = "";
-            if (raw == null) return false;
-            string s = raw.Trim();
-            if (s.StartsWith("#")) s = s.Substring(1);
-            else if (s.StartsWith("0x") || s.StartsWith("0X")) s = s.Substring(2);
-            if (s.Length != 6) return false;
-            for (int i = 0; i < 6; i++)
-            {
-                char ch = s[i];
-                bool hexDigit = (ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F');
-                if (!hexDigit) return false;
-            }
-            int r = Convert.ToInt32(s.Substring(0, 2), 16);
-            int g = Convert.ToInt32(s.Substring(2, 2), 16);
-            int b = Convert.ToInt32(s.Substring(4, 2), 16);
-            color = Color.FromArgb(r, g, b);
-            hex = s.ToUpperInvariant();
-            return true;
-        }
-
-        private static Color ParseHex(string raw, Color fallback)
-        {
-            Color c;
-            string hex;
-            return TryParseHex(raw, out c, out hex) ? c : fallback;
-        }
-
-        private static void InvalidateAll(Control root)
-        {
-            root.Invalidate();
-            foreach (Control c in root.Controls) InvalidateAll(c);
         }
 
         // -------------------------------------------------------------- рисование
@@ -748,7 +613,7 @@ namespace Trickster
         {
             // интерактивные элементы не трогаем: иначе нажатие с протяжкой в шапке (например «Быстрая настройка»)
             // двигает окно, а на отпускании ещё и срабатывает клик
-            if (!(c is ButtonBase) && !(c is AccentButton) && !(c is WinButton) && !(c is Swatch) &&
+            if (!(c is ButtonBase) && !(c is AccentButton) && !(c is WinButton) &&
                 !(c is ToggleSwitch) && !(c is TabButton) && !(c is DarkInput) && !(c is TextBoxBase) &&
                 !(c is FlowTile) && !(c is FlowPowerButton) && !(c is LabCard) && !(c is LabView))
                 AttachDrag(c);

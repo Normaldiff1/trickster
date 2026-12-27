@@ -226,16 +226,6 @@ namespace Trickster
                     sbTest.Value = 3;
                     if (sbTest.AccessibilityObject.Value != "3") return "feature-ui: FAIL slider accessible value";
                 }
-                using (Swatch swTest = new Swatch(Color.FromArgb(255, 180, 84)))
-                {
-                    int swClicks = 0;
-                    swTest.Click += delegate { swClicks++; };
-                    swTest.AccessibleName = "Янтарный";
-                    swTest.Selected = true;
-                    if ((swTest.AccessibilityObject.State & AccessibleStates.Checked) == 0) return "feature-ui: FAIL swatch accessible checked";
-                    swTest.AccessibilityObject.DoDefaultAction();
-                    if (swClicks != 1) return "feature-ui: FAIL swatch accessible click";
-                }
                 using (StrategyChip scTest = new StrategyChip(new Strategy { Name = "Тест" }))
                 {
                     int scClicks = 0;
@@ -282,6 +272,8 @@ namespace Trickster
                     return "feature-ui: FAIL flow speed text";
                 if (FlowFmt.Latency(-1) != "—" || FlowFmt.Latency(0) != "0 мс" || FlowFmt.Latency(41.4) != "41 мс" || FlowFmt.Latency(1200) != "1200 мс")
                     return "feature-ui: FAIL flow latency text";
+                if (FlowView.HistoryScaleMs(0) != 180 || FlowView.HistoryScaleMs(274) != 300 || FlowView.HistoryScaleMs(2939) != 2940 || FlowView.HistoryScaleMs(2940) != 3000 || FlowView.HistoryScaleMs(5000) != 3000 || FlowView.HistoryScaleMs(int.MaxValue) != 3000 || FlowView.HistoryScaleMs(-1) != 180)
+                    return "feature-ui: FAIL flow history scale";
                 if (FlowBoard.ShortTrick("fake+multisplit+seqovl") != "multisplit"
                     || FlowBoard.ShortTrick("fake+multisplit (seqovl)") != "multisplit"
                     || FlowBoard.ShortTrick("fake (www.google.com) + multisplit (seqovl)") != "multisplit"

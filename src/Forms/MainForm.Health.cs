@@ -238,9 +238,6 @@ namespace Trickster
             ApplyProfile(profile);
         }
 
-        private readonly List<int[]> _history = new List<int[]>();
-        private Panel _healthPage;
-
         private void LoadHistory()
         {
             try
@@ -256,7 +253,14 @@ namespace Trickster
                     if (f.Length < 3) continue;
                     int dc, yt, go;
                     if (!int.TryParse(f[0], out dc) || !int.TryParse(f[1], out yt) || !int.TryParse(f[2], out go)) continue;
-                    _history.Add(new int[] { dc, yt, go });
+                    DateTime at = DateTime.MinValue;
+                    if (f.Length >= 4)
+                    {
+                        DateTimeOffset dto;
+                        if (DateTimeOffset.TryParse(f[3], CultureInfo.InvariantCulture, DateTimeStyles.AssumeLocal, out dto))
+                            at = dto.LocalDateTime;
+                    }
+                    _dashboardSamples.Add(new HealthSample(at, dc, yt, go));
                 }
             }
             catch { }
@@ -264,8 +268,6 @@ namespace Trickster
 
         private void AppendHistory(int dc, int yt, int go)
         {
-            _history.Add(new int[] { dc, yt, go });
-            while (_history.Count > 240) _history.RemoveAt(0);
             RecordDashboardSample(dc, yt, go);
             try
             {
@@ -279,68 +281,6 @@ namespace Trickster
                 }
             }
             catch { }
-            if (_healthPage != null) { try { _healthPage.Invalidate(); } catch { } }
-        }
-
-        private void DrawHistory(Graphics g)
-        {
-            Rectangle r = new Rectangle(Pad, 588, W - SidebarW - Pad * 2, 52);
-            Theme.Fill(g, r, 6, Theme.Panel);
-            Theme.Stroke(g, r, 6, Theme.Border, 1f);
-            TextRenderer.DrawText(g, "ИСТОРИЯ ЗАДЕРЖЕК (" + _history.Count + " проверок)", Theme.Micro,
-                new Rectangle(r.X + 8, r.Y + 3, 240, 14), Theme.Dim, TextFormatFlags.Left);
-
-            if (_history.Count < 2)
-            {
-                TextRenderer.DrawText(g, "пока нет данных — включи мониторинг выше", Theme.Small,
-                    new Rectangle(r.X + 8, r.Y + 22, r.Width - 16, 18), Theme.Dim,
-                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter);
-                return;
-            }
-
-            int plotLeft = r.X + 8, plotTop = r.Y + 20;
-            int plotW = r.Width - 90, plotH = r.Height - 28;
-            int maxV = 120;
-            foreach (int[] s in _history) { if (s[0] > maxV) maxV = s[0]; if (s[1] > maxV) maxV = s[1]; }
-            maxV = Math.Min(3000, ((maxV / 60) + 1) * 60);
-
-            g.SmoothingMode = SmoothingMode.AntiAlias;
-            using (Pen penDc = new Pen(Theme.Accent, 1.4f))
-            using (Pen penYt = new Pen(Theme.Ok, 1.4f))
-            {
-                Point lastDc = Point.Empty, lastYt = Point.Empty;
-                bool hasDc = false, hasYt = false;
-                for (int i = 0; i < _history.Count; i++)
-                {
-                    int x = plotLeft + (int)((float)plotW * i / Math.Max(1, _history.Count - 1));
-                    foreach (int which in new int[] { 0, 1 })
-                    {
-                        int v = _history[i][which];
-                        if (v < 0)
-                        {
-                            if (which == 0) hasDc = false; else hasYt = false;
-                            continue;
-                        }
-                        int y = plotTop + plotH - (int)((float)plotH * Math.Min(v, maxV) / maxV);
-                        if (which == 0)
-                        {
-                            if (hasDc) g.DrawLine(penDc, lastDc, new Point(x, y));
-                            lastDc = new Point(x, y); hasDc = true;
-                        }
-                        else
-                        {
-                            if (hasYt) g.DrawLine(penYt, lastYt, new Point(x, y));
-                            lastYt = new Point(x, y); hasYt = true;
-                        }
-                    }
-                }
-            }
-            g.SmoothingMode = SmoothingMode.Default;
-
-            int lx = plotLeft + plotW + 10;
-            TextRenderer.DrawText(g, "— dc", Theme.Micro, new Rectangle(lx, plotTop, 60, 14), Theme.Accent, TextFormatFlags.Left);
-            TextRenderer.DrawText(g, "— yt", Theme.Micro, new Rectangle(lx, plotTop + 14, 60, 14), Theme.Ok, TextFormatFlags.Left);
-            TextRenderer.DrawText(g, "до " + maxV + " мс", Theme.Micro, new Rectangle(lx, plotTop + 28, 70, 14), Theme.Dim, TextFormatFlags.Left);
         }
 
         private readonly HashSet<string> _verified = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -665,7 +605,6 @@ namespace Trickster
 
         private void BuildHealthSection(Panel p)
         {
-            _healthPage = p;
             Panel card = Ui.Card(p,Pad,384,704,256);
             Ui.Label(card,"ФОНОВЫЙ МОНИТОРИНГ",Theme.Micro,Theme.Dim,16,10,300,20);
             Ui.Label(card,"Опрос Discord и YouTube по расписанию; при обрыве Трикстер сам переключает приёмы.",Theme.Small,Theme.Muted,16,32,660,20);

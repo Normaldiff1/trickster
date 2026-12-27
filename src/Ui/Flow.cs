@@ -797,6 +797,11 @@ namespace Trickster
         private static readonly Font FVal = new Font("Consolas", 10.5f);
         private static readonly Font FStatVal = new Font("Consolas", 9.5f);
 
+        // Раскладка «Потока»: шапка, полосы, нижняя панель — показатели, история задержек, бегущая строка.
+        private const int HeaderH = 56;
+        private const int DockH = 160;
+        private const int HistoryMax = 240;
+
         private readonly FlowBoard _board = new FlowBoard();
         private readonly Timer _timer = new Timer();
         private readonly FlowPowerButton _power = new FlowPowerButton();
@@ -809,6 +814,7 @@ namespace Trickster
         private Point _mouseAt;
         private bool _mouseInside;
         private string _keyHost = "";
+        private List<HealthSample> _history;
 
         internal FlowView()
         {
@@ -866,9 +872,8 @@ namespace Trickster
                 px = (int)(px / u);
                 py = (int)(py / u);
             }
-            const int headerH = 56, dockH = 112;
-            int top = headerH + 4;
-            int bottom = h - dockH;
+            int top = HeaderH + 4;
+            int bottom = h - DockH;
             int region = bottom - top;
             if (region <= 0) return -1;
             int laneH, gap;
@@ -1028,9 +1033,8 @@ namespace Trickster
             int w = Width, h = Height;
             if (w <= 0 || h <= 0) return Rectangle.Empty;
             int lh = u > 1.01f ? Math.Max(1, (int)Math.Round(h / u)) : h;
-            const int headerH = 56, dockH = 112;
-            int top = headerH + 4;
-            int bottom = lh - dockH;
+            int top = HeaderH + 4;
+            int bottom = lh - DockH;
             int region = bottom - top;
             if (region <= 0) return Rectangle.Empty;
             int laneH, gap;
@@ -1135,7 +1139,7 @@ namespace Trickster
             int lh = (int)Math.Round(Height / u);
             int side = (int)Math.Round(50 * u);
             _power.Size = new Size(side, side);
-            _power.Location = new Point((int)Math.Round(22 * u), Math.Max(0, (int)Math.Round((lh - 112 + 14) * u)));
+            _power.Location = new Point((int)Math.Round(22 * u), Math.Max(0, (int)Math.Round((lh - DockH + 14) * u)));
         }
 
         protected override void OnResize(EventArgs e)
@@ -1160,6 +1164,12 @@ namespace Trickster
         {
             _status = st ?? new FlowStatus();
             _power.Running = _status.Running;
+        }
+
+        /// <summary>Замеры монитора доступности для графика в нижней панели (список не копируется: владелец — форма).</summary>
+        internal void SetHistory(List<HealthSample> samples)
+        {
+            _history = samples;
         }
 
         internal void RefreshNow(bool preview)
@@ -1289,11 +1299,9 @@ namespace Trickster
         {
             g.SmoothingMode = SmoothingMode.AntiAlias;
             using (SolidBrush bg = new SolidBrush(Theme.Bg)) g.FillRectangle(bg, 0, 0, w, h);
-            int headerH = 56;
-            int dockH = 112;
-            PaintHeader(g, w, headerH);
-            PaintLanes(g, w, headerH + 4, h - dockH, now);
-            PaintDock(g, w, h, dockH, now);
+            PaintHeader(g, w, HeaderH);
+            PaintLanes(g, w, HeaderH + 4, h - DockH, now);
+            PaintDock(g, w, h, DockH, now);
         }
 
         private void PaintHeader(Graphics g, int w, int headerH)
@@ -1541,6 +1549,7 @@ namespace Trickster
             {
                 g.DrawLine(p, 0, y0, w, y0);
                 g.DrawLine(p, 0, y0 + 78, w, y0 + 78);
+                g.DrawLine(p, 0, y0 + 126, w, y0 + 126);
             }
             FlowStatus st = _status;
             // ── строка 1: кнопка питания, состояние движка, показатели ────────────
@@ -1578,14 +1587,17 @@ namespace Trickster
             sx = DrawStat(g, sx, y0, "ЧЕРЕЗ РЕЛЕЙ", relayVal, Theme.Cyan);
             DrawStat(g, sx, y0, "ОТКАЗЫ", st.Failures.ToString(), st.Failures == 0 ? Theme.Mint : Theme.Danger);
 
-            // ── строка 2: бегущая строка событий ─────────────────────────────────
-            int rowY = y0 + 78;
+            // ── строка 2: история задержек монитора доступности ──────────────────
+            PaintHistory(g, w, y0 + 78);
+
+            // ── строка 3: бегущая строка событий ─────────────────────────────────
+            int rowY = y0 + 126;
             string tm = _board.TickerAt == DateTime.MinValue ? "--:--:--" : _board.TickerAt.ToLocalTime().ToString("HH:mm:ss");
             Size tms = TextRenderer.MeasureText(tm, FSmall);
-            Txt(g, tm, FSmall, Theme.Accent, 22, rowY, tms.Width + 2, 34,
+            Txt(g, tm, FSmall, Theme.Accent, 22, rowY, tms.Width + 2, 32,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
             int dx = 22 + tms.Width + 6;
-            using (SolidBrush dot = new SolidBrush(Theme.Accent)) g.FillEllipse(dot, dx, rowY + 17 - 2.5f, 5f, 5f);
+            using (SolidBrush dot = new SolidBrush(Theme.Accent)) g.FillEllipse(dot, dx, rowY + 16 - 2.5f, 5f, 5f);
             string tk = _board.TickerText ?? "";
             if (tk.Length == 0) tk = "ожидание событий движка…";
             Color tkColor = TickerColor;
@@ -1619,8 +1631,92 @@ namespace Trickster
                 tkColor = Theme.Accent;
             }
             int tx2 = dx + 12;
-            Txt(g, tk, FSmall, tkColor, tx2, rowY, Math.Max(10, w - tx2 - 22), 34,
+            Txt(g, tk, FSmall, tkColor, tx2, rowY, Math.Max(10, w - tx2 - 22), 32,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        }
+
+        // График истории задержек: dc (янтарный), yt (мятный), go (циан). Отрицательное значение — провал пробы, линия рвётся.
+        private void PaintHistory(Graphics g, int w, int top)
+        {
+            List<HealthSample> all = _history;
+            int total = all == null ? 0 : all.Count;
+            int from = Math.Max(0, total - HistoryMax);
+            int n = total - from;
+            Txt(g, "ИСТОРИЯ ЗАДЕРЖЕК (" + n + " проверок)", FStatLabel, StatLabel, 22, top + 5, 290, 14,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            if (n < 2)
+            {
+                Txt(g, "пока нет данных — включи мониторинг", FSmall, StatLabelHi, 22, top + 22, 290, 18,
+                    TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                return;
+            }
+
+            int plotLeft = 320;
+            int plotW = w - 22 - plotLeft;
+            int plotTop = top + 5;
+            int plotH = 38;
+            if (plotW < 40) return;
+            int plotBottom = plotTop + plotH;
+            int maxRaw = 0;
+            for (int i = from; i < total; i++)
+            {
+                HealthSample s = all[i];
+                if (s.Dc > maxRaw) maxRaw = s.Dc;
+                if (s.Yt > maxRaw) maxRaw = s.Yt;
+                if (s.Go > maxRaw) maxRaw = s.Go;
+            }
+            int maxV = HistoryScaleMs(maxRaw);
+
+            SmoothingMode old = g.SmoothingMode;
+            g.SmoothingMode = SmoothingMode.AntiAlias;
+            using (Pen penDc = new Pen(Theme.Accent, 1.4f))
+            using (Pen penYt = new Pen(Theme.Mint, 1.4f))
+            using (Pen penGo = new Pen(Theme.Cyan, 1.4f))
+            {
+                for (int which = 0; which < 3; which++)
+                {
+                    Pen pen = which == 0 ? penDc : (which == 1 ? penYt : penGo);
+                    bool has = false;
+                    Point last = Point.Empty;
+                    for (int i = from; i < total; i++)
+                    {
+                        HealthSample s = all[i];
+                        int v = which == 0 ? s.Dc : (which == 1 ? s.Yt : s.Go);
+                        if (v < 0) { has = false; continue; }
+                        int x = plotLeft + (int)((float)plotW * (i - from) / Math.Max(1, n - 1));
+                        int y = plotBottom - (int)((float)plotH * Math.Min(v, maxV) / maxV);
+                        Point pt = new Point(x, y);
+                        if (has) g.DrawLine(pen, last, pt);
+                        last = pt; has = true;
+                    }
+                }
+            }
+            g.SmoothingMode = old;
+
+            int lx = 22;
+            int ly = top + 22;
+            lx = DrawLegend(g, lx, ly, "dc", Theme.Accent);
+            lx = DrawLegend(g, lx, ly, "yt", Theme.Mint);
+            lx = DrawLegend(g, lx, ly, "go", Theme.Cyan);
+            Txt(g, "до " + maxV + " мс", FSmall, StatLabelHi, lx + 6, ly, 90, 18,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+        }
+
+        private static int DrawLegend(Graphics g, int x, int y, string label, Color color)
+        {
+            using (Pen pen = new Pen(color, 1.6f)) g.DrawLine(pen, x, y + 9, x + 10, y + 9);
+            Size sz = TextRenderer.MeasureText(label, FSmall);
+            Txt(g, label, FSmall, StatLabelHi, x + 14, y, sz.Width + 2, 18,
+                TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+            return x + 14 + sz.Width + 10;
+        }
+
+        /// <summary>Верхняя граница графика истории задержек: не ниже 180 мс, кратно 60, не выше 3000 мс.</summary>
+        internal static int HistoryScaleMs(int maxSampleMs)
+        {
+            if (maxSampleMs >= 2940) return 3000;
+            int m = Math.Max(120, maxSampleMs);
+            return Math.Min(3000, ((m / 60) + 1) * 60);
         }
 
         private static int DrawStat(Graphics g, int x, int y0, string label, string value, Color valueColor)
