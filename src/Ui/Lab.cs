@@ -247,9 +247,22 @@ namespace Trickster
         internal string Key = "";
         internal string Title = "";
         internal string Sub = "";
-        internal bool Selected;
+        private bool _selected;
         private bool _hover;
         private int _count = -1;
+
+        // Список слева — один Tab-стоп у LabView; выбранный пункт помечается для экранного диктора.
+        internal bool Selected
+        {
+            get { return _selected; }
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
+        }
 
         internal int Count
         {
@@ -259,6 +272,7 @@ namespace Trickster
                 if (_count == value) return;
                 _count = value;
                 AccessibleName = Title + (_count > 0 ? ", изучено хостов: " + _count : "");
+                AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
                 Invalidate();
             }
         }
@@ -276,9 +290,15 @@ namespace Trickster
             BackColor = Theme.Bg;
             Cursor = Cursors.Hand;
             TabStop = false;
-            AccessibleRole = AccessibleRole.PushButton;
+            AccessibleRole = AccessibleRole.ListItem;
             AccessibleName = title;
             AccessibleDescription = sub;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Выбрать", delegate { OnClick(EventArgs.Empty); },
+                delegate { return _selected ? AccessibleStates.Selected : AccessibleStates.None; });
         }
 
         protected override void OnMouseEnter(EventArgs e)
@@ -369,7 +389,7 @@ namespace Trickster
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             BackColor = Theme.Bg;
             TabStop = true;
-            AccessibleRole = AccessibleRole.StaticText;
+            AccessibleRole = AccessibleRole.List;
             AccessibleName = "Приёмы";
             TrickShow[] all = TrickShow.All;
             for (int i = 0; i < all.Length; i++)
@@ -450,6 +470,7 @@ namespace Trickster
 
         protected override bool IsInputKey(Keys keyData)
         {
+            if ((keyData & (Keys.Control | Keys.Alt)) != 0) return base.IsInputKey(keyData);
             Keys k = keyData & Keys.KeyCode;
             if (k == Keys.Left || k == Keys.Right || k == Keys.Up || k == Keys.Down || k == Keys.Space) return true;
             return base.IsInputKey(keyData);
@@ -458,6 +479,7 @@ namespace Trickster
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
+            if ((e.Modifiers & (Keys.Control | Keys.Alt)) != 0) return;
             if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Up) { Select(_selected - 1); e.Handled = true; }
             else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Down) { Select(_selected + 1); e.Handled = true; }
             else if (e.KeyCode == Keys.Space) { TogglePause(); e.Handled = true; }

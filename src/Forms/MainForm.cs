@@ -99,7 +99,7 @@ namespace Trickster
         private Swatch _customSwatch;
         private DarkInput _accentInput;
         private int _accentIndex;
-        private string _accentHex = "";              // свой цвет в виде 22D3EE; пусто — стандартный
+        private string _accentHex = "";              // свой цвет в виде FFB454; пусто — стандартный
 
         // игровой фильтр
         private int _gameMode;                       // 0 выкл, 1 tcp+udp, 2 tcp, 3 udp
@@ -419,7 +419,12 @@ namespace Trickster
             btnMin.Click += delegate { WindowState = FormWindowState.Minimized; };
             Controls.Add(btnMin);
             WinButton btnMax = new WinButton("▢", false) { Location = new Point(W - 130, 12), Anchor = AnchorStyles.Top | AnchorStyles.Right };
-            btnMax.Click += delegate { WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized; };
+            btnMax.AccessibleName = "Развернуть окно";
+            btnMax.Click += delegate
+            {
+                WindowState = WindowState == FormWindowState.Maximized ? FormWindowState.Normal : FormWindowState.Maximized;
+                btnMax.AccessibleName = WindowState == FormWindowState.Maximized ? "Восстановить окно" : "Развернуть окно";
+            };
             Controls.Add(btnMax);
             WinButton btnClose = new WinButton("✕", true) { Location = new Point(W - 46, 12), Anchor = AnchorStyles.Top | AnchorStyles.Right };
             btnClose.Click += delegate { Close(); };
@@ -521,22 +526,23 @@ namespace Trickster
             for (int i=0;i<Palette.Length;i++)
             {
                 int idx = i;
-                Swatch sw = new Swatch(Palette[i]) { Location = new Point(16+i*42,30) };
+                Swatch sw = new Swatch(Palette[i]) { Location = new Point(16+i*42,30), AccessibleName = AccentNames[i] };
                 sw.Click += delegate { ApplyAccent(idx); };
                 _swatches.Add(sw); appearance.Controls.Add(sw);
             }
             _customSwatch = new Swatch(ParseHex(_accentHex, Theme.Dim)) { Location = new Point(16+Palette.Length*42,30) };
             _customSwatch.Custom = true;
+            _customSwatch.AccessibleName = "Свой цвет";
             _customSwatch.Click += delegate { ApplyAccent(Palette.Length); };
             _swatches.Add(_customSwatch); appearance.Controls.Add(_customSwatch);
 
-            _accentInput = new DarkInput(_accentHex) { Location = new Point(16,64), Size = new Size(120,30), Placeholder = "22D3EE" };
+            _accentInput = new DarkInput(_accentHex) { Location = new Point(16,64), Size = new Size(120,30), Placeholder = "FFB454" };
             _accentInput.Submitted += delegate { ApplyCustomAccent(); };
             appearance.Controls.Add(_accentInput);
             AccentButton accentApply = new AccentButton("Применить") { Location = new Point(146,64), Size = new Size(120,30) };
             accentApply.Click += delegate { ApplyCustomAccent(); };
             appearance.Controls.Add(accentApply);
-            Ui.Label(appearance,"свой: 6 знаков без «#», например 22D3EE",Theme.Micro,Theme.Dim,280,68,400,20);
+            Ui.Label(appearance,"свой: 6 знаков без «#», например FFB454",Theme.Micro,Theme.Dim,280,68,400,20);
 
             Panel dns = Ui.Card(p,Pad,452,704,148);
             Ui.Label(dns,"DNS И ДОСТУП",Theme.Micro,Theme.Dim,16,8,300,20);
@@ -591,6 +597,10 @@ namespace Trickster
             Color.FromArgb(255, 122, 133),   // розовый
             Color.FromArgb(240, 200, 110)    // золотистый
         };
+        private static readonly string[] AccentNames = new string[]
+        {
+            "Янтарный", "Мятный", "Циан", "Лавандовый", "Розовый", "Золотистый"
+        };
 
         /// <summary>Порядок акцентов: сначала шесть стандартных, затем «свой» (Palette.Length).</summary>
         private void ApplyAccent(int index)
@@ -634,7 +644,7 @@ namespace Trickster
             if (!TryParseHex(raw, out c, out hex))
             {
                 if (_accentInput != null) { _accentInput.Invalid = true; _accentInput.Invalidate(); }
-                Append("Акцент: не понял цвет «" + raw.Trim() + "» — нужен HEX из 6 знаков, например 22D3EE.", Theme.Warn);
+                Append("Акцент: не понял цвет «" + raw.Trim() + "» — нужен HEX из 6 знаков, например FFB454.", Theme.Warn);
                 return;
             }
             _accentHex = hex;

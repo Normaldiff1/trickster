@@ -550,10 +550,22 @@ namespace Trickster
             Size = new Size(54, 44);
         }
 
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Открыть", delegate { OnClick(EventArgs.Empty); },
+                delegate { return Selected ? AccessibleStates.Selected : AccessibleStates.None; });
+        }
+
         internal bool Selected
         {
             get { return _selected; }
-            set { if (_selected == value) return; _selected = value; Invalidate(); }
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
@@ -619,6 +631,11 @@ namespace Trickster
             AccessibleName = "Включить или выключить движок";
             AccessibleDescription = "Движок остановлен";
             AccessibleRole = AccessibleRole.PushButton;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Нажать", delegate { OnClick(EventArgs.Empty); });
         }
 
         internal bool Running

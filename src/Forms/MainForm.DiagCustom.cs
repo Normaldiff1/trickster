@@ -185,6 +185,87 @@ namespace Trickster
                     tgTest.AccessibilityObject.DoDefaultAction();
                     if (!tgTest.On) return "feature-ui: FAIL toggle accessible action disabled";
                 }
+                using (AccentButton abTest = new AccentButton("Тест"))
+                {
+                    int abClicks = 0;
+                    abTest.Click += delegate { abClicks++; };
+                    if (abTest.AccessibilityObject.DefaultAction.Length == 0) return "feature-ui: FAIL button accessible action";
+                    abTest.AccessibilityObject.DoDefaultAction();
+                    if (abClicks != 1) return "feature-ui: FAIL button accessible click";
+                    abTest.Enabled = false;
+                    abTest.AccessibilityObject.DoDefaultAction();
+                    if (abClicks != 1) return "feature-ui: FAIL button accessible disabled";
+                    abTest.Enabled = true;
+                    abTest.Text = "Другой";
+                    if (abTest.AccessibleName != "Другой") return "feature-ui: FAIL button accessible name";
+                    abTest.AccessibleName = "Особое имя";
+                    abTest.Text = "Третий";
+                    if (abTest.AccessibleName != "Особое имя") return "feature-ui: FAIL button accessible custom name";
+                }
+                using (DarkInput diTest = new DarkInput("") { Placeholder = "example.com", AccessibleName = "Свой хост для диагностики" })
+                {
+                    TextBox inner = null;
+                    foreach (Control cc in diTest.Controls) { inner = cc as TextBox; if (inner != null) break; }
+                    if (inner == null || inner.AccessibleName != "Свой хост для диагностики" || inner.AccessibleDescription != "example.com") return "feature-ui: FAIL input accessible name";
+                }
+                using (SliderBar sbTest = new SliderBar { Caption = "Повторы имитаций движка", Min = 0, Max = 20, Step = 1, Suffix = "", ZeroText = "по умолчанию", Value = 0 })
+                {
+                    if (sbTest.AccessibleName != "Повторы имитаций движка") return "feature-ui: FAIL slider accessible name";
+                    if (sbTest.AccessibilityObject.Role != AccessibleRole.Slider) return "feature-ui: FAIL slider accessible role";
+                    if (sbTest.AccessibilityObject.Value != "по умолчанию") return "feature-ui: FAIL slider accessible zero";
+                    sbTest.Value = 3;
+                    if (sbTest.AccessibilityObject.Value != "3") return "feature-ui: FAIL slider accessible value";
+                }
+                using (Swatch swTest = new Swatch(Color.FromArgb(255, 180, 84)))
+                {
+                    int swClicks = 0;
+                    swTest.Click += delegate { swClicks++; };
+                    swTest.AccessibleName = "Янтарный";
+                    swTest.Selected = true;
+                    if ((swTest.AccessibilityObject.State & AccessibleStates.Checked) == 0) return "feature-ui: FAIL swatch accessible checked";
+                    swTest.AccessibilityObject.DoDefaultAction();
+                    if (swClicks != 1) return "feature-ui: FAIL swatch accessible click";
+                }
+                using (StrategyChip scTest = new StrategyChip(new Strategy { Name = "Тест" }))
+                {
+                    int scClicks = 0;
+                    scTest.Click += delegate { scClicks++; };
+                    scTest.Selected = true;
+                    if ((scTest.AccessibilityObject.State & AccessibleStates.Checked) == 0) return "feature-ui: FAIL chip accessible checked";
+                    scTest.AccessibilityObject.DoDefaultAction();
+                    if (scClicks != 1) return "feature-ui: FAIL chip accessible click";
+                }
+                using (TabButton tbTest = new TabButton("Тест"))
+                {
+                    int tbClicks = 0;
+                    tbTest.Click += delegate { tbClicks++; };
+                    tbTest.Selected = true;
+                    if ((tbTest.AccessibilityObject.State & AccessibleStates.Selected) == 0) return "feature-ui: FAIL tab accessible selected";
+                    tbTest.AccessibilityObject.DoDefaultAction();
+                    if (tbClicks != 1) return "feature-ui: FAIL tab accessible click";
+                }
+                using (FlowTile ftTest = new FlowTile("home", "Поток", "home", "Поток"))
+                {
+                    int ftClicks = 0;
+                    ftTest.Click += delegate { ftClicks++; };
+                    ftTest.Selected = true;
+                    if ((ftTest.AccessibilityObject.State & AccessibleStates.Selected) == 0) return "feature-ui: FAIL tile accessible selected";
+                    ftTest.AccessibilityObject.DoDefaultAction();
+                    if (ftClicks != 1) return "feature-ui: FAIL tile accessible click";
+                }
+                using (LabCard lcTest = new LabCard("fake", "Подделка", "fake"))
+                {
+                    int lcClicks = 0;
+                    lcTest.Click += delegate { lcClicks++; };
+                    if (lcTest.AccessibleRole != AccessibleRole.ListItem) return "feature-ui: FAIL lab card role";
+                    if ((lcTest.AccessibilityObject.State & AccessibleStates.Selected) != 0) return "feature-ui: FAIL lab card accessible off";
+                    lcTest.Selected = true;
+                    if ((lcTest.AccessibilityObject.State & AccessibleStates.Selected) == 0) return "feature-ui: FAIL lab card accessible selected";
+                    lcTest.AccessibilityObject.DoDefaultAction();
+                    if (lcClicks != 1) return "feature-ui: FAIL lab card accessible click";
+                    lcTest.Count = 3;
+                    if (lcTest.AccessibleName.IndexOf("3", StringComparison.Ordinal) < 0) return "feature-ui: FAIL lab card accessible count";
+                }
                 // «Поток»: формат чисел, разбор строк движка и релея.
                 if (FlowFmt.Speed(0) != "" || FlowFmt.Speed(1023) != "" || FlowFmt.Speed(1024) != "1 КБ/с"
                     || FlowFmt.Speed(1048576) != "1,0 МБ/с" || FlowFmt.Speed(1572864) != "1,5 МБ/с" || FlowFmt.Speed(104857600) != "100,0 МБ/с")
@@ -274,7 +355,7 @@ namespace Trickster
                 if (learned.ContainsKey("") || learned.ContainsKey("custom")) return "feature-ui: FAIL lab stats filter";
                 LabStats.Collect(null, learned);
                 if (learned.Count != 0) return "feature-ui: FAIL lab stats null";
-                return "feature-ui: OK (host normalization, log tail, target table, sha, autostart, google family, ip list, tls probe, hotspot, flow, lab)";
+                return "feature-ui: OK (host normalization, log tail, target table, sha, autostart, google family, ip list, tls probe, hotspot, flow, lab, a11y buttons)";
             }
             catch (Exception ex) { return "feature-ui: FAIL " + ex.Message; }
         }

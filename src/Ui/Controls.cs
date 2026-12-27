@@ -132,6 +132,42 @@ namespace Trickster
         }
     }
 
+    // Общий доступный объект для самодельных кнопок: экранный диктор и UIA-клиент
+    // нажимают их так же, как Enter/Space, а не только мышью.
+    internal sealed class ClickAccessibleObject : Control.ControlAccessibleObject
+    {
+        private readonly Control _owner;
+        private readonly Action _click;
+        private readonly string _action;
+        private readonly Func<AccessibleStates> _state;
+
+        public ClickAccessibleObject(Control owner, string action, Action click)
+            : this(owner, action, click, null) { }
+
+        public ClickAccessibleObject(Control owner, string action, Action click, Func<AccessibleStates> state)
+            : base(owner)
+        {
+            _owner = owner; _action = action; _click = click; _state = state;
+        }
+
+        public override string DefaultAction { get { return _action; } }
+
+        public override AccessibleStates State
+        {
+            get
+            {
+                AccessibleStates st = base.State;
+                if (_state != null) st |= _state();
+                return st;
+            }
+        }
+
+        public override void DoDefaultAction()
+        {
+            if (_owner != null && _owner.Enabled && _click != null) _click();
+        }
+    }
+
     internal sealed class SliderBar : Control
     {
         private float _value = 0.7f;
@@ -140,7 +176,19 @@ namespace Trickster
         public float Min { get; set; }
         public float Max { get; set; }
         public float Step { get; set; }
-        public string Caption;
+        private string _caption = "";
+        public string Caption
+        {
+            get { return _caption; }
+            set
+            {
+                string s = value ?? "";
+                if (_caption == s) return;
+                _caption = s;
+                AccessibleName = s;
+                AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+            }
+        }
         public string Suffix;
         public string ZeroText;      // что показать вместо нуля (например, «по умолчанию»)
 
@@ -153,6 +201,7 @@ namespace Trickster
                 if (Step > 0) v = Min + (float)Math.Round((v-Min)/Step)*Step;
                 if (Math.Abs(_value-v) < 0.0001f) return;
                 _value = v; Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
                 if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
             }
         }
@@ -164,6 +213,26 @@ namespace Trickster
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw | ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             Size = new Size(360, 52); Font = Theme.Body; TabStop = true; BackColor = Color.Transparent;
             AccessibleRole = AccessibleRole.Slider;
+        }
+
+        internal string ValueText()
+        {
+            return _value == 0 && !string.IsNullOrEmpty(ZeroText) ? ZeroText
+                : (Suffix == "%" ? Math.Round(_value*100) + "%" : _value.ToString("0.##") + Suffix);
+        }
+
+        // Ползунок сам рисует значение, поэтому для средств автоматизации его надо назвать и отдать значение строкой.
+        private sealed class SliderAccessibleObject : Control.ControlAccessibleObject
+        {
+            private readonly SliderBar _bar;
+            public SliderAccessibleObject(SliderBar bar) : base(bar) { _bar = bar; }
+            public override string Value { get { return _bar.ValueText(); } }
+            public override AccessibleRole Role { get { return AccessibleRole.Slider; } }
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new SliderAccessibleObject(this);
         }
 
         private void SetFromX(int x)
@@ -192,8 +261,7 @@ namespace Trickster
             float t = Max > Min ? (_value-Min)/(Max-Min) : 0;
             int cy = Height - 14*u;
             Theme.DrawText(g, Caption, Font, Theme.Text, new Rectangle(0,0,Math.Max(1,Width/2-8),24*u), TextFormatFlags.Left|TextFormatFlags.VerticalCenter|TextFormatFlags.EndEllipsis);
-            string val = _value == 0 && !string.IsNullOrEmpty(ZeroText) ? ZeroText
-                : (Suffix == "%" ? Math.Round(_value*100) + "%" : _value.ToString("0.##") + Suffix);
+            string val = ValueText();
             Theme.DrawText(g, val, Theme.Head, Theme.Accent, new Rectangle(Width/2,0,Width/2,24*u), TextFormatFlags.Right|TextFormatFlags.VerticalCenter);
             var track = new Rectangle(pad,cy-trackH/2,Math.Max(1,Width-pad*2),trackH);
             Theme.Fill(g, new SolidBrush(Theme.Border), track, trackH/2);
@@ -209,6 +277,7 @@ namespace Trickster
     {
         private bool _hover, _down;
         private bool _primary;
+        private string _textBefore = "";
         public bool Primary
         {
             get { return _primary; }
@@ -219,13 +288,31 @@ namespace Trickster
 
         public AccentButton(string text)
         {
-            Text = text; _primary = false;
+            Text = text; _textBefore = text; _primary = false;
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint |
                 ControlStyles.OptimizedDoubleBuffer | ControlStyles.ResizeRedraw |
                 ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             Size = new Size(140, 34); Font = Theme.Body; Cursor = Cursors.Hand;
             BackColor = Color.Transparent; TabStop = true;
             AccessibleRole = AccessibleRole.PushButton; AccessibleName = text;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Нажать", delegate { OnClick(EventArgs.Empty); });
+        }
+
+        protected override void OnTextChanged(EventArgs e)
+        {
+            string old = _textBefore;
+            _textBefore = Text;
+            base.OnTextChanged(e);
+            // Явно заданное имя (не совпадающее с прежним текстом) не затираем.
+            if (string.IsNullOrEmpty(AccessibleName) || AccessibleName == old)
+            {
+                AccessibleName = Text;
+                AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
+            }
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
@@ -269,7 +356,18 @@ namespace Trickster
     internal sealed class StrategyChip : Control
     {
         public Strategy Data;
-        public bool Selected;
+        private bool _selected;
+        public bool Selected
+        {
+            get { return _selected; }
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
+        }
         private bool _hover;
 
         public StrategyChip(Strategy st)
@@ -281,6 +379,12 @@ namespace Trickster
             Size = new Size(216, 76); Font = Theme.Body; Cursor = Cursors.Hand;
             BackColor = Color.Transparent; TabStop = true;
             AccessibleRole = AccessibleRole.RadioButton; AccessibleName = st.Name;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Выбрать", delegate { OnClick(EventArgs.Empty); },
+                delegate { return Selected ? AccessibleStates.Checked : AccessibleStates.None; });
         }
 
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
@@ -372,6 +476,10 @@ namespace Trickster
             BackColor = Color.Transparent; Cursor = Cursors.Hand; TabStop = false;
             AccessibleRole = AccessibleRole.PushButton; AccessibleName = danger ? "Закрыть" : "Свернуть";
         }
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Нажать", delegate { OnClick(EventArgs.Empty); });
+        }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; Invalidate(); }
         protected override void OnPaint(PaintEventArgs e)
@@ -384,7 +492,18 @@ namespace Trickster
     internal sealed class Swatch : Control
     {
         public Color Tint;
-        public bool Selected;
+        private bool _selected;
+        public bool Selected
+        {
+            get { return _selected; }
+            set
+            {
+                if (_selected == value) return;
+                _selected = value;
+                Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
+        }
         public bool Custom;      // ячейка «свой цвет»: когда не выбрана, рисуем плюс
         private bool _hover;
 
@@ -393,6 +512,11 @@ namespace Trickster
             Tint = tint; Size = new Size(34,30); Cursor = Cursors.Hand;
             SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable|ControlStyles.SupportsTransparentBackColor,true);
             BackColor = Color.Transparent; TabStop = true; AccessibleRole = AccessibleRole.RadioButton;
+        }
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Выбрать", delegate { OnClick(EventArgs.Empty); },
+                delegate { return Selected ? AccessibleStates.Checked : AccessibleStates.None; });
         }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; Invalidate(); }
@@ -454,8 +578,27 @@ namespace Trickster
         }
 
         public string Value { get { return _box.Text; } set { _box.Text = value ?? ""; } }
+        /// <summary>Имя поля нужно внутреннему редактору: фокус и ввод получает он, а не контейнер.</summary>
+        public new string AccessibleName
+        {
+            get { return base.AccessibleName; }
+            set
+            {
+                base.AccessibleName = value;
+                if (_box != null) _box.AccessibleName = value;
+            }
+        }
         /// <summary>Серая подсказка внутри пустого поля (EM_SETCUEBANNER).</summary>
-        public string Placeholder { get { return _placeholder; } set { _placeholder = value ?? ""; ApplyCue(); } }
+        public string Placeholder
+        {
+            get { return _placeholder; }
+            set
+            {
+                _placeholder = value ?? "";
+                if (_box != null) _box.AccessibleDescription = _placeholder;
+                ApplyCue();
+            }
+        }
         private void ApplyCue()
         {
             // своя подсказка поверх поля: EM_SETCUEBANNER не рисуется в PrintWindow и не виден на скриншотах
@@ -501,7 +644,7 @@ namespace Trickster
         public bool Selected
         {
             get { return _selected; }
-            set { if (_selected != value) { _selected = value; Invalidate(); } }
+            set { if (_selected != value) { _selected = value; Invalidate(); AccessibilityNotifyClients(AccessibleEvents.StateChange, -1); } }
         }
         public bool Accent;
         private bool _hover;
@@ -511,6 +654,11 @@ namespace Trickster
             Text = text; Size = new Size(76,30); Font = Theme.Small; Cursor = Cursors.Hand;
             SetStyle(ControlStyles.AllPaintingInWmPaint|ControlStyles.UserPaint|ControlStyles.OptimizedDoubleBuffer|ControlStyles.Selectable|ControlStyles.SupportsTransparentBackColor,true);
             BackColor = Color.Transparent; TabStop = true; AccessibleRole = AccessibleRole.PageTab;
+        }
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new ClickAccessibleObject(this, "Открыть", delegate { OnClick(EventArgs.Empty); },
+                delegate { return Selected ? AccessibleStates.Selected : AccessibleStates.None; });
         }
         protected override void OnMouseEnter(EventArgs e) { base.OnMouseEnter(e); _hover = true; Invalidate(); }
         protected override void OnMouseLeave(EventArgs e) { base.OnMouseLeave(e); _hover = false; Invalidate(); }
