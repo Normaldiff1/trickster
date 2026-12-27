@@ -58,6 +58,9 @@ namespace Trickster
                 }
             }
             UpdateHotspotStatus();
+            // «Поток» тоже держим в курсе: движок мог стартовать/остановиться, пока окно было
+            // в трее или открыта другая страница (раньше статус ждал замера здоровья).
+            RefreshDashboardLive();
         }
 
         private string _lastFallbackCache = "нет";

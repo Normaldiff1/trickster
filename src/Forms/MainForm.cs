@@ -214,6 +214,9 @@ namespace Trickster
         {
             base.OnVisibleChanged(e);
             StripCaption();
+            // вернулись из трея — сразу показываем свежий статус «Потока», не ждём сторожа
+            // (вне проверки _hotspotTimer: он создаётся только после открытия «Точки доступа»)
+            if (Visible && !UiPreviewMode && _currentPage == "home") RefreshDashboardLive();
             if (!UiPreviewMode && _hotspotTimer != null)
             {
                 if (Visible)
