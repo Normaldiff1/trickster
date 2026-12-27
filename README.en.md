@@ -26,7 +26,7 @@ The official source of builds is this repository and its [Releases](https://gith
 ### Features
 
 - **One file.** `Trickster.exe` (about 1 MB) bundles the UI, engine, target lists, packet templates and WinDivert. No installation required.
-- **Stream.** A live feed of connections on the start page: which host the engine is working with, the selected technique, any failure and what it switched to, response latency and speed, plus the engine power button and overall counters.
+- **Stream.** A live feed of connections on the start page: which host the engine is working with, the selected technique, any failure and what it switched to, response latency and speed, plus the engine power button and overall counters. Click a row (or use ↑/↓ and Enter from the keyboard) to open that technique's card in "Tricks".
 - **Trickster engine.** Own TCP/UDP processing techniques, per-SNI auto-selection, per-network learning, custom domains, imitation options, RST suppression, MD5 signature and TTL tuning.
 - **Tricks.** An illustrated lab: what ClientHello is made of and what the selected technique does to it, step by step. The diagrams are reference schemes; the host list at the bottom comes from the engine's learned techniques.
 - **Mobile hotspot.** The Windows mobile hotspot under Trickster's control: the "Hotspot" toggle at the top of the page turns it on or off (the choice is remembered); right there are the network name (SSID), password and Wi-Fi band — auto, 2.4 or 5 GHz (after switching the band, reconnect the phone). The status shows connected clients, the phone link speed and the current relay speed.

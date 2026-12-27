@@ -652,7 +652,39 @@ namespace Trickster
 
         protected override AccessibleObject CreateAccessibilityInstance()
         {
-            return new ClickAccessibleObject(this, "Нажать", delegate { OnClick(EventArgs.Empty); });
+            return new FlowPowerAccessibleObject(this);
+        }
+
+        // Кнопка питания — последний ребёнок списка «Поток»: её Previous/Up ведёт к последней полосе,
+        // иначе цепочка соседей в дереве доступности обрывалась бы на ней.
+        private sealed class FlowPowerAccessibleObject : Control.ControlAccessibleObject
+        {
+            private readonly FlowPowerButton _button;
+
+            internal FlowPowerAccessibleObject(FlowPowerButton button) : base(button)
+            {
+                _button = button;
+            }
+
+            public override string DefaultAction { get { return "Нажать"; } }
+
+            public override void DoDefaultAction()
+            {
+                if (_button.Enabled) _button.OnClick(EventArgs.Empty);
+            }
+
+            public override AccessibleObject Navigate(AccessibleNavigation navdir)
+            {
+                if (navdir == AccessibleNavigation.Previous || navdir == AccessibleNavigation.Up)
+                {
+                    FlowView view = _button.Parent as FlowView;
+                    if (view == null) return null;
+                    AccessibleObject root = view.AccessibilityObject;
+                    if (root == null || root.GetChildCount() <= 1) return null;
+                    return root.GetChild(root.GetChildCount() - 2);
+                }
+                return base.Navigate(navdir);
+            }
         }
 
         internal bool Running
@@ -776,14 +808,17 @@ namespace Trickster
         private string _hoverHost = "";
         private Point _mouseAt;
         private bool _mouseInside;
+        private string _keyHost = "";
 
         internal FlowView()
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.UserPaint | ControlStyles.OptimizedDoubleBuffer |
-                ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor, true);
+                ControlStyles.ResizeRedraw | ControlStyles.SupportsTransparentBackColor | ControlStyles.Selectable, true);
             BackColor = Theme.Bg;
-            AccessibleRole = AccessibleRole.StaticText;
+            TabStop = true;
+            AccessibleRole = AccessibleRole.List;
             AccessibleName = "Поток";
+            AccessibleDescription = "Живая лента соединений. ↑ ↓ — выбрать строку, Enter — открыть карточку приёма в «Приёмах».";
             Controls.Add(_power);
             _power.Click += delegate { OnClick(EventArgs.Empty); };
             _timer.Interval = 40;
@@ -855,6 +890,196 @@ namespace Trickster
             return lane.Family.Length > 0;
         }
 
+        private int KeyIndex()
+        {
+            if (_keyHost.Length == 0) return -1;
+            List<FlowLane> lanes = _board.Lanes;
+            for (int i = 0; i < lanes.Count; i++)
+                if (string.Equals(lanes[i].Host, _keyHost, StringComparison.OrdinalIgnoreCase))
+                    return LaneClickable(i) ? i : -1;
+            return -1;
+        }
+
+        // Клавиатурный выбор живёт по хосту: полосы переставляются и исчезают, а выбор должен следовать за строкой.
+        private void SyncKeySelection()
+        {
+            if (_keyHost.Length == 0 || KeyIndex() >= 0) return;
+            _keyHost = "";
+            if (IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.Selection, -1);
+        }
+
+        internal string SelectedHost { get { return _keyHost; } }
+
+        // Экранный диктор и UIA-клиенты узнают о смене выбранной полосы только из WinEvents:
+        // SelectionRemove — для снятой строки, Selection — для новой, Focus — для новой, пока список в фокусе.
+        // Control.AccessibilityNotifyClients сам прибавляет 1 к childID, поэтому индексы полос передаются как есть.
+        private void NotifyLaneChange(int oldIndex, int newIndex)
+        {
+            if (!IsHandleCreated) return;
+            if (oldIndex >= 0 && oldIndex != newIndex)
+                AccessibilityNotifyClients(AccessibleEvents.SelectionRemove, oldIndex);
+            if (newIndex < 0) return;
+            AccessibilityNotifyClients(AccessibleEvents.Selection, newIndex);
+            if (Focused) AccessibilityNotifyClients(AccessibleEvents.Focus, newIndex);
+        }
+
+        // UIA SelectionItemPattern.RemoveFromSelection: снять выбор, если он стоит на этой полосе.
+        internal void ClearLaneSelection(string host)
+        {
+            if (_keyHost.Length == 0 || !string.Equals(_keyHost, host, StringComparison.OrdinalIgnoreCase)) return;
+            int idx = -1;
+            List<FlowLane> lanes = _board.Lanes;
+            for (int i = 0; i < lanes.Count; i++)
+                if (string.Equals(lanes[i].Host, _keyHost, StringComparison.OrdinalIgnoreCase)) { idx = i; break; }
+            _keyHost = "";
+            if (idx >= 0 && IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.SelectionRemove, idx);
+            Invalidate();
+        }
+
+        private bool ActivateLane(int idx)
+        {
+            if (!LaneClickable(idx)) return false;
+            FlowLane lane = _board.Lanes[idx];
+            Action<string, string> handler = LaneActivated;
+            if (handler == null) return false;
+            handler(lane.Host, lane.Family);
+            return true;
+        }
+
+        internal bool ActivateHost(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return false;
+            List<FlowLane> lanes = _board.Lanes;
+            for (int i = 0; i < lanes.Count; i++)
+                if (string.Equals(lanes[i].Host, host, StringComparison.OrdinalIgnoreCase))
+                    return ActivateLane(i);
+            return false;
+        }
+
+        // Enter/Space: без выбранной строки сначала берём первую кликабельную, затем открываем карточку.
+        internal bool ActivateSelected()
+        {
+            int cur = KeyIndex();
+            if (cur < 0)
+            {
+                SelectFirstClickable();
+                cur = KeyIndex();
+                NotifyLaneChange(-1, cur);
+            }
+            return ActivateLane(cur);
+        }
+
+        // UIA Select(TakeSelection/TakeFocus/AddSelection): тот же выбор, что стрелками, плюс фокус на список.
+        internal void FocusLane(string host)
+        {
+            if (string.IsNullOrEmpty(host)) return;
+            List<FlowLane> lanes = _board.Lanes;
+            for (int i = 0; i < lanes.Count; i++)
+            {
+                if (!string.Equals(lanes[i].Host, host, StringComparison.OrdinalIgnoreCase)) continue;
+                if (!LaneClickable(i)) return;
+                if (!Focused) Focus();
+                int prev = KeyIndex();
+                _keyHost = lanes[i].Host;
+                _mouseInside = false;
+                if (_hoverHost.Length > 0) { _hoverHost = ""; Cursor = Cursors.Default; }
+                NotifyLaneChange(prev, i);
+                Invalidate();
+                return;
+            }
+        }
+
+        internal void MoveSelection(int dir)
+        {
+            List<FlowLane> lanes = _board.Lanes;
+            int n = lanes.Count;
+            int cur = KeyIndex();
+            int next = -1;
+            for (int step = 1; step <= n; step++)
+            {
+                int i = cur < 0 ? (dir > 0 ? step - 1 : n - step) : ((cur + dir * step) % n + n) % n;
+                if (LaneClickable(i)) { next = i; break; }
+            }
+            if (next < 0) return;
+            _keyHost = lanes[next].Host;
+            // Клавиатура и мышь не должны подсвечивать две разные строки одновременно.
+            _mouseInside = false;
+            if (_hoverHost.Length > 0) { _hoverHost = ""; Cursor = Cursors.Default; }
+            NotifyLaneChange(cur, next);
+            Invalidate();
+        }
+
+        private void SelectFirstClickable()
+        {
+            int hov = HoverIndex();
+            if (hov >= 0 && LaneClickable(hov)) { _keyHost = _board.Lanes[hov].Host; return; }
+            List<FlowLane> lanes = _board.Lanes;
+            for (int i = 0; i < lanes.Count; i++)
+                if (LaneClickable(i)) { _keyHost = lanes[i].Host; return; }
+        }
+
+        // Прямоугольник полосы в координатах окна — для UIA Bounds и подсветки средствами автоматизации.
+        internal Rectangle LaneBounds(int idx)
+        {
+            List<FlowLane> lanes = _board.Lanes;
+            if (idx < 0 || idx >= lanes.Count) return Rectangle.Empty;
+            float u = DeviceDpi / 96f;
+            if (u < 1f) u = 1f;
+            int w = Width, h = Height;
+            if (w <= 0 || h <= 0) return Rectangle.Empty;
+            int lh = u > 1.01f ? Math.Max(1, (int)Math.Round(h / u)) : h;
+            const int headerH = 56, dockH = 112;
+            int top = headerH + 4;
+            int bottom = lh - dockH;
+            int region = bottom - top;
+            if (region <= 0) return Rectangle.Empty;
+            int laneH, gap;
+            LaneMetrics(lanes.Count, region, out laneH, out gap);
+            int y = top + gap + idx * (laneH + gap);
+            int py = u > 1.01f ? (int)Math.Round(y * u) : y;
+            int ph = u > 1.01f ? (int)Math.Round(laneH * u) : laneH;
+            if (py + ph > h) ph = Math.Max(0, h - py);
+            if (ph <= 0) return Rectangle.Empty;
+            return new Rectangle(0, py, w, ph);
+        }
+
+        protected override bool IsInputKey(Keys keyData)
+        {
+            if ((keyData & (Keys.Control | Keys.Alt)) != 0) return base.IsInputKey(keyData);
+            Keys k = keyData & Keys.KeyCode;
+            if (k == Keys.Up || k == Keys.Down || k == Keys.Enter || k == Keys.Space) return true;
+            return base.IsInputKey(keyData);
+        }
+
+        protected override void OnKeyDown(KeyEventArgs e)
+        {
+            base.OnKeyDown(e);
+            if (e.Handled) return;
+            if ((e.Modifiers & (Keys.Control | Keys.Alt)) != 0) return;
+            if (e.KeyCode == Keys.Up) { MoveSelection(-1); e.Handled = true; }
+            else if (e.KeyCode == Keys.Down) { MoveSelection(1); e.Handled = true; }
+            else if (e.KeyCode == Keys.Enter || e.KeyCode == Keys.Space)
+            {
+                if (ActivateSelected()) e.Handled = true;
+            }
+        }
+
+        protected override void OnGotFocus(EventArgs e)
+        {
+            base.OnGotFocus(e);
+            if (KeyIndex() < 0) SelectFirstClickable();
+            NotifyLaneChange(-1, KeyIndex());
+            Invalidate();
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            int i = KeyIndex();
+            if (i >= 0 && IsHandleCreated) AccessibilityNotifyClients(AccessibleEvents.StateChange, i);
+            Invalidate();
+        }
+
         // Наведение пересчитывается по последней позиции курсора: полосы переставляются и исчезают
         // между движениями мыши, а курсор-рука и подсказка должны следовать за строкой под курсором.
         private void UpdateHover()
@@ -891,9 +1116,16 @@ namespace Trickster
             if (e.Button != MouseButtons.Left) return;
             int idx = LaneAt(e.X, e.Y);
             if (!LaneClickable(idx)) return;
-            FlowLane lane = _board.Lanes[idx];
-            Action<string, string> handler = LaneActivated;
-            if (handler != null) handler(lane.Host, lane.Family);
+            int prev = KeyIndex();
+            _keyHost = _board.Lanes[idx].Host;
+            NotifyLaneChange(prev, idx);
+            ActivateLane(idx);
+        }
+
+        protected override void OnMouseDown(MouseEventArgs e)
+        {
+            base.OnMouseDown(e);
+            Focus();
         }
 
         private void PlacePower()
@@ -958,6 +1190,7 @@ namespace Trickster
                 }
             }
             _lastSnap = now;
+            SyncKeySelection();
             Invalidate();
         }
 
@@ -1006,6 +1239,7 @@ namespace Trickster
             }
             _board.Age(now);
             UpdateHover();
+            SyncKeySelection();
             Invalidate();
         }
 
@@ -1095,6 +1329,7 @@ namespace Trickster
         {
             List<FlowLane> lanes = _board.Lanes;
             int n = lanes.Count;
+            int key = Focused ? KeyIndex() : -1;
             if (n == 0)
             {
                 int cy = (top + bottom) / 2;
@@ -1102,6 +1337,7 @@ namespace Trickster
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
                 Txt(g, "Движок сам подбирает приём для каждого сайта — здесь видно, что он делает прямо сейчас.", Theme.Small, Theme.Dim, 0, cy - 2, w, 22,
                     TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine);
+                if (Focused && key < 0) PaintListFocus(g, w, top, bottom);
                 return;
             }
             int region = bottom - top;
@@ -1112,9 +1348,20 @@ namespace Trickster
             for (int i = 0; i < n; i++)
             {
                 if (i > 0) DrawDashed(g, 22, w - 22, y - gap / 2);
-                PaintLane(g, w, lanes[i], y, laneH, now, i == hover);
+                PaintLane(g, w, lanes[i], y, laneH, now, i == hover, i == key);
                 y += laneH + gap;
             }
+            // Фокус на списке, но выбранной полосы нет (пусто или только «релей»/«напрямую»):
+            // рамка вокруг области полос показывает, что клавиатура сейчас здесь.
+            if (Focused && key < 0) PaintListFocus(g, w, top, bottom);
+        }
+
+        private static void PaintListFocus(Graphics g, int w, int top, int bottom)
+        {
+            int region = bottom - top;
+            if (region <= 8) return;
+            Rectangle fr = new Rectangle(2, top + 2, Math.Max(1, w - 4), Math.Max(1, region - 4));
+            Theme.Stroke(g, Theme.Alpha(Theme.Accent, 150), fr, 8, 1f);
         }
 
         private static void DrawDashed(Graphics g, int x1, int x2, int y)
@@ -1127,7 +1374,7 @@ namespace Trickster
             }
         }
 
-        private void PaintLane(Graphics g, int w, FlowLane lane, int y, int h, DateTime now, bool hover)
+        private void PaintLane(Graphics g, int w, FlowLane lane, int y, int h, DateTime now, bool hover, bool focus)
         {
             bool hot = lane.Hot(now);
             bool idle = lane.Idle(now);
@@ -1136,6 +1383,13 @@ namespace Trickster
             {
                 Color hc = Theme.Accent;
                 using (SolidBrush hb = new SolidBrush(Color.FromArgb(16, hc.R, hc.G, hc.B))) g.FillRectangle(hb, 0, y, w, h);
+            }
+            if (focus)
+            {
+                Color fc = Theme.Accent;
+                using (SolidBrush fb = new SolidBrush(Color.FromArgb(12, fc.R, fc.G, fc.B))) g.FillRectangle(fb, 0, y, w, h);
+                Rectangle fr = new Rectangle(1, y + 1, Math.Max(1, w - 2), Math.Max(1, h - 2));
+                Theme.Stroke(g, Theme.Alpha(fc, 170), fr, 6, 1f);
             }
             if (hot)
             {
@@ -1336,7 +1590,17 @@ namespace Trickster
             if (tk.Length == 0) tk = "ожидание событий движка…";
             Color tkColor = TickerColor;
             int hov = HoverIndex();
-            if (hov >= 0)
+            int key = Focused ? KeyIndex() : -1;
+            if (key >= 0)
+            {
+                string fam = _board.Lanes[key].Family;
+                if (fam.Length > 0)
+                {
+                    tk = "↑ ↓ — выбрать строку · Enter — открыть карточку «" + TrickShow.Find(fam).Title + "» в «Приёмах»";
+                    tkColor = Theme.Accent;
+                }
+            }
+            else if (hov >= 0)
             {
                 string fam = _board.Lanes[hov].Family;
                 if (fam.Length > 0)
@@ -1344,6 +1608,15 @@ namespace Trickster
                     tk = "Клик — открыть карточку «" + TrickShow.Find(fam).Title + "» в «Приёмах»";
                     tkColor = Theme.Accent;
                 }
+            }
+            else if (Focused)
+            {
+                bool any = false;
+                for (int i = 0; i < _board.Lanes.Count; i++)
+                    if (LaneClickable(i)) { any = true; break; }
+                tk = any ? "↑ ↓ — выбрать строку · Enter — открыть карточку в «Приёмах»"
+                         : "строк с приёмом пока нет — подсказки появятся, когда движок подберёт приём";
+                tkColor = Theme.Accent;
             }
             int tx2 = dx + 12;
             Txt(g, tk, FSmall, tkColor, tx2, rowY, Math.Max(10, w - tx2 - 22), 34,
@@ -1391,6 +1664,186 @@ namespace Trickster
                 g.DrawArc(smile, x + s * 0.31f, y + s * 0.44f, s * 0.38f, s * 0.34f, 25f, 130f);
             }
             g.SmoothingMode = old;
+        }
+
+        protected override AccessibleObject CreateAccessibilityInstance()
+        {
+            return new FlowAccessibleObject(this);
+        }
+
+        // Полосы «Потока» нарисованы вручную, поэтому для средств автоматизации и экранного диктора
+        // они отдаются как дочерние элементы списка: имя — хост и приём, действие «Открыть» — карточка в «Приёмах».
+        private sealed class FlowAccessibleObject : Control.ControlAccessibleObject
+        {
+            private readonly FlowView _view;
+
+            internal FlowAccessibleObject(FlowView view) : base(view)
+            {
+                _view = view;
+            }
+
+            private int LaneCount { get { return _view._board.Lanes.Count; } }
+
+            // Полосы виртуальные (рисуются вручную), а кнопка питания — настоящий дочерний контрол.
+            // Отдаём и то, и другое: иначе кнопка пропадает из дерева автоматизации.
+            public override int GetChildCount()
+            {
+                return LaneCount + (_view.Power != null ? 1 : 0);
+            }
+
+            public override AccessibleObject GetChild(int index)
+            {
+                if (index >= 0 && index < LaneCount)
+                    return new FlowLaneAccessibleObject(_view, this, _view._board.Lanes[index].Host);
+                if (_view.Power != null && index == LaneCount) return _view.Power.AccessibilityObject;
+                return null;
+            }
+
+            public override AccessibleObject Navigate(AccessibleNavigation navdir)
+            {
+                if (navdir == AccessibleNavigation.FirstChild)
+                    return GetChildCount() > 0 ? GetChild(0) : null;
+                if (navdir == AccessibleNavigation.LastChild)
+                    return GetChildCount() > 0 ? GetChild(GetChildCount() - 1) : null;
+                return base.Navigate(navdir);
+            }
+
+            public override AccessibleObject GetFocused()
+            {
+                if (_view.Power != null && _view.Power.Focused) return _view.Power.AccessibilityObject;
+                if (!_view.Focused) return null;
+                int i = _view.KeyIndex();
+                return i >= 0 ? GetChild(i) : null;
+            }
+
+            public override AccessibleObject GetSelected()
+            {
+                int i = _view.KeyIndex();
+                return i >= 0 ? GetChild(i) : null;
+            }
+        }
+
+        private sealed class FlowLaneAccessibleObject : AccessibleObject
+        {
+            private readonly FlowView _view;
+            private readonly AccessibleObject _parent;
+            private readonly string _host;
+
+            internal FlowLaneAccessibleObject(FlowView view, AccessibleObject parent, string host)
+            {
+                _view = view;
+                _parent = parent;
+                _host = host;
+            }
+
+            private int Index()
+            {
+                List<FlowLane> lanes = _view._board.Lanes;
+                for (int i = 0; i < lanes.Count; i++)
+                    if (string.Equals(lanes[i].Host, _host, StringComparison.OrdinalIgnoreCase)) return i;
+                return -1;
+            }
+
+            public override AccessibleObject Parent { get { return _parent; } }
+            public override AccessibleRole Role { get { return AccessibleRole.ListItem; } }
+
+            public override string Name
+            {
+                get
+                {
+                    int i = Index();
+                    if (i < 0) return _host;
+                    FlowLane lane = _view._board.Lanes[i];
+                    string trick = lane.Waiting ? "подбираю приём…" : lane.Trick;
+                    if (trick.Length == 0) trick = "напрямую";
+                    return lane.Host + " — " + trick;
+                }
+            }
+
+            public override string DefaultAction
+            {
+                get { return _view.LaneClickable(Index()) ? "Открыть" : ""; }
+            }
+
+            public override string Help
+            {
+                get
+                {
+                    int i = Index();
+                    if (i < 0 || !_view.LaneClickable(i)) return "";
+                    FlowLane lane = _view._board.Lanes[i];
+                    return "Открыть карточку «" + TrickShow.Find(lane.Family).Title + "» в «Приёмах»";
+                }
+            }
+
+            public override AccessibleStates State
+            {
+                get
+                {
+                    int i = Index();
+                    if (i < 0) return AccessibleStates.Unavailable;
+                    if (!_view.LaneClickable(i)) return AccessibleStates.None;
+                    AccessibleStates st = AccessibleStates.Selectable | AccessibleStates.Focusable;
+                    bool sel = string.Equals(_view._keyHost, _host, StringComparison.OrdinalIgnoreCase);
+                    if (sel) st |= AccessibleStates.Selected;
+                    if (sel && _view.Focused) st |= AccessibleStates.Focused;
+                    return st;
+                }
+            }
+
+            public override Rectangle Bounds
+            {
+                get
+                {
+                    int i = Index();
+                    if (i < 0) return Rectangle.Empty;
+                    Rectangle local = _view.LaneBounds(i);
+                    if (local.Width <= 0 || local.Height <= 0) return Rectangle.Empty;
+                    return _view.IsHandleCreated ? _view.RectangleToScreen(local) : local;
+                }
+            }
+
+            public override AccessibleObject Navigate(AccessibleNavigation navdir)
+            {
+                int i = Index();
+                if (i < 0) return null;
+                int count = _parent.GetChildCount();
+                switch (navdir)
+                {
+                    case AccessibleNavigation.Next:
+                    case AccessibleNavigation.Down:
+                        return i + 1 < count ? _parent.GetChild(i + 1) : null;
+                    case AccessibleNavigation.Previous:
+                    case AccessibleNavigation.Up:
+                        return i > 0 ? _parent.GetChild(i - 1) : null;
+                    case AccessibleNavigation.FirstChild:
+                    case AccessibleNavigation.LastChild:
+                        return null;
+                }
+                return base.Navigate(navdir);
+            }
+
+            // IAccessible::accSelect: выбор строки и/или перевод фокуса на список.
+            public override void Select(AccessibleSelection flags)
+            {
+                if ((flags & AccessibleSelection.RemoveSelection) != 0
+                    && (flags & (AccessibleSelection.TakeSelection | AccessibleSelection.AddSelection)) == 0)
+                {
+                    _view.ClearLaneSelection(_host);
+                    return;
+                }
+                if ((flags & (AccessibleSelection.TakeFocus | AccessibleSelection.TakeSelection | AccessibleSelection.AddSelection)) != 0)
+                {
+                    _view.FocusLane(_host);
+                    return;
+                }
+                base.Select(flags);
+            }
+
+            public override void DoDefaultAction()
+            {
+                _view.ActivateHost(_host);
+            }
         }
     }
 }

@@ -351,6 +351,91 @@ namespace Trickster
                 demo.SeedDemo(now);
                 FlowLane dg = demo.Find("www.google.com");
                 if (dg == null || dg.Family != "hfs") return "feature-ui: FAIL flow demo family";
+                // «Поток» с клавиатуры и для средств автоматизации: полосы — дочерние элементы списка,
+                // кнопка питания остаётся в дереве, действие «Открыть» ведёт в «Приёмы» тем же путём, что и клик мышью.
+                FlowView fv = new FlowView();
+                try
+                {
+                    if (!fv.TabStop || fv.AccessibleRole != AccessibleRole.List) return "feature-ui: FAIL flow tabstop";
+                    fv.Size = new Size(908, 648);
+                    fv.Board.SeedDemo(now);
+                    AccessibleObject fa = fv.AccessibilityObject;
+                    if (fa == null || fa.Role != AccessibleRole.List || fa.GetChildCount() != 8) return "feature-ui: FAIL flow a11y children";
+                    string openedHost = null, openedFamily = null;
+                    fv.LaneActivated += delegate(string h, string f) { openedHost = h; openedFamily = f; };
+                    AccessibleObject ggChild = null, relayChild = null, lastLaneChild = null;
+                    for (int i = 0; i < 7; i++)
+                    {
+                        AccessibleObject ch = fa.GetChild(i);
+                        if (ch == null) return "feature-ui: FAIL flow a11y child null";
+                        if (ch.Name == "www.google.com — hostfakesplit") ggChild = ch;
+                        if (ch.Name == "rr3---sn-jvhnu5g-n8ml.googlevideo.com — релей") relayChild = ch;
+                        if (i == 6) lastLaneChild = ch;
+                    }
+                    AccessibleObject powerChild = fa.GetChild(7);
+                    if (ggChild == null || relayChild == null || lastLaneChild == null) return "feature-ui: FAIL flow a11y names";
+                    // Кнопка питания — последний ребёнок списка, как и в дереве обычных контролов.
+                    if (powerChild == null || powerChild.Role != AccessibleRole.PushButton
+                        || powerChild.Name != "Включить или выключить движок" || powerChild.DefaultAction != "Нажать") return "feature-ui: FAIL flow a11y power child";
+                    if (fa.GetChild(8) != null || fa.GetChild(-1) != null) return "feature-ui: FAIL flow a11y child range";
+                    // Навигация по дереву: первый/последний ребёнок, соседи полос, крайние элементы.
+                    AccessibleObject firstChild = fa.Navigate(AccessibleNavigation.FirstChild);
+                    AccessibleObject lastChild = fa.Navigate(AccessibleNavigation.LastChild);
+                    if (firstChild == null || lastChild == null || firstChild.Name != fa.GetChild(0).Name || lastChild.Role != AccessibleRole.PushButton) return "feature-ui: FAIL flow a11y navigate children";
+                    AccessibleObject nextSibling = ggChild.Navigate(AccessibleNavigation.Next);
+                    AccessibleObject prevSibling = ggChild.Navigate(AccessibleNavigation.Previous);
+                    if (nextSibling == null || prevSibling == null || nextSibling.Name != fa.GetChild(5).Name || prevSibling.Name != fa.GetChild(3).Name) return "feature-ui: FAIL flow a11y navigate siblings";
+                    AccessibleObject afterLast = lastLaneChild.Navigate(AccessibleNavigation.Next);
+                    if (afterLast == null || afterLast.Role != AccessibleRole.PushButton) return "feature-ui: FAIL flow a11y navigate power";
+                    AccessibleObject beforePower = powerChild.Navigate(AccessibleNavigation.Previous);
+                    AccessibleObject upFromPower = powerChild.Navigate(AccessibleNavigation.Up);
+                    if (beforePower == null || upFromPower == null || beforePower.Name != lastLaneChild.Name || upFromPower.Name != lastLaneChild.Name) return "feature-ui: FAIL flow a11y navigate power back";
+                    if (fa.GetChild(0).Navigate(AccessibleNavigation.Previous) != null || fa.GetChild(0).Navigate(AccessibleNavigation.FirstChild) != null) return "feature-ui: FAIL flow a11y navigate ends";
+                    // Геометрия полосы: не пустая и лежит в области списка.
+                    Rectangle gb = ggChild.Bounds;
+                    if (gb.Width <= 0 || gb.Height <= 0) return "feature-ui: FAIL flow a11y bounds";
+                    if (gb.Width != fv.Width || gb.Height >= fv.Height || gb.Y < 60) return "feature-ui: FAIL flow a11y bounds rect";
+                    if (ggChild.Role != AccessibleRole.ListItem || ggChild.DefaultAction != "Открыть" || ggChild.Help.IndexOf("Подмена имени") < 0) return "feature-ui: FAIL flow a11y action";
+                    if (relayChild.DefaultAction != "" || relayChild.Help != "") return "feature-ui: FAIL flow a11y relay action";
+                    relayChild.Select(AccessibleSelection.TakeSelection);
+                    if (fv.SelectedHost.Length != 0) return "feature-ui: FAIL flow a11y relay select";
+                    ggChild.DoDefaultAction();
+                    if (openedHost != "www.google.com" || openedFamily != "hfs") return "feature-ui: FAIL flow a11y invoke";
+                    openedHost = null; openedFamily = null;
+                    // Выбор через IAccessible::accSelect и состояние Selected у выбранной полосы.
+                    fa.GetChild(4).Select(AccessibleSelection.TakeSelection);
+                    if (fv.SelectedHost != "www.google.com" || (fa.GetChild(4).State & AccessibleStates.Selected) == 0) return "feature-ui: FAIL flow a11y select";
+                    // RemoveSelection снимает выбор только с выбранной полосы; на чужой ничего не меняет.
+                    fa.GetChild(3).Select(AccessibleSelection.RemoveSelection);
+                    if (fv.SelectedHost != "www.google.com") return "feature-ui: FAIL flow a11y foreign remove";
+                    fa.GetChild(4).Select(AccessibleSelection.RemoveSelection);
+                    if (fv.SelectedHost.Length != 0) return "feature-ui: FAIL flow a11y remove selection";
+                    fa.GetChild(4).Select(AccessibleSelection.TakeSelection);
+                    if (fv.SelectedHost != "www.google.com") return "feature-ui: FAIL flow a11y reselect";
+                    // Клавиатурная навигация: вниз, заворот через некликабельные полосы, вверх, Enter.
+                    fv.MoveSelection(1);
+                    if (fv.SelectedHost != "discord.com") return "feature-ui: FAIL flow keyboard next";
+                    fv.MoveSelection(1);
+                    if (fv.SelectedHost != "youtubei.googleapis.com") return "feature-ui: FAIL flow keyboard wrap";
+                    fv.MoveSelection(-1);
+                    if (fv.SelectedHost != "discord.com") return "feature-ui: FAIL flow keyboard prev";
+                    if (!fv.ActivateSelected() || openedHost != "discord.com" || openedFamily != "fake") return "feature-ui: FAIL flow keyboard enter";
+                    openedHost = null; openedFamily = null;
+                    // Полоса исчезла, пока клиент держал её AccessibleObject: выбор снимается, старый объект не падает.
+                    fv.FocusLane("www.google.com");
+                    if (fv.SelectedHost != "www.google.com") return "feature-ui: FAIL flow focus lane";
+                    fv.Board.Lanes.RemoveAll(delegate(FlowLane l) { return l.Host == "www.google.com"; });
+                    fv.RefreshNow(true);
+                    if (fv.SelectedHost.Length != 0) return "feature-ui: FAIL flow stale selection";
+                    if (ggChild.State != AccessibleStates.Unavailable || ggChild.DefaultAction != "" || ggChild.Bounds.Width != 0) return "feature-ui: FAIL flow stale child";
+                    if (ggChild.Navigate(AccessibleNavigation.Next) != null) return "feature-ui: FAIL flow stale navigate";
+                    ggChild.Select(AccessibleSelection.TakeSelection);
+                    if (fv.SelectedHost.Length != 0) return "feature-ui: FAIL flow stale select";
+                    fv.Board.SeedDemo(now);
+                    if (fv.ActivateHost("rr3---sn-jvhnu5g-n8ml.googlevideo.com") || openedHost != null) return "feature-ui: FAIL flow a11y relay invoke";
+                    if (!fv.ActivateHost("www.google.com") || openedHost != "www.google.com" || openedFamily != "hfs") return "feature-ui: FAIL flow activate host";
+                }
+                finally { fv.Dispose(); }
                 if (FlowBoard.ShortTrick("http") != "http" || FlowBoard.ShortTrick(null) != "") return "feature-ui: FAIL flow empty trick";
                 if (TrickShow.FamilyForTrick("hostfakesplit (середина хоста)") != "hfs"
                     || TrickShow.FamilyForTrick("fake+multisplit+seqovl") != "split"
