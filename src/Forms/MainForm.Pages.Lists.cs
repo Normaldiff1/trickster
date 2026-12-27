@@ -39,6 +39,7 @@ namespace Trickster
             Panel editorCard = Ui.Card(p,Pad,136,750-Pad*2,392);
             Ui.Label(editorCard,"РЕДАКТОР СПИСКА",Theme.Micro,Theme.Dim,16,10,300,20);
             _editor = new RichTextBox();
+            _editor.AccessibleName = "Текст списка";
             _editor.Location = new Point(16,40);
             _editor.Size = new Size(656,332);
             _editor.BorderStyle = BorderStyle.None;
@@ -208,10 +209,10 @@ namespace Trickster
                 tb.Click += delegate { SetGameMode(idx, true); }; _gameTabs.Add(tb); modes.Controls.Add(tb);
             }
             Ui.Label(modes,"TCP",Theme.Muted,Theme.Body,new Point(16,78),new Size(44,34));
-            _inTcp = new DarkInput(_gameTcp) { Location = new Point(48,78), Size = new Size(W - SidebarW - Pad * 2 - 48,34) };
+            _inTcp = new DarkInput(_gameTcp) { Location = new Point(48,78), Size = new Size(W - SidebarW - Pad * 2 - 48,34), AccessibleName = "TCP-порты" };
             _inTcp.ValueChanged += delegate { _inTcp.Invalid = false; RefreshGameLabels(); }; modes.Controls.Add(_inTcp);
             Ui.Label(modes,"UDP",Theme.Muted,Theme.Body,new Point(16,118),new Size(44,34));
-            _inUdp = new DarkInput(_gameUdp) { Location = new Point(48,118), Size = new Size(W - SidebarW - Pad * 2 - 48,34) };
+            _inUdp = new DarkInput(_gameUdp) { Location = new Point(48,118), Size = new Size(W - SidebarW - Pad * 2 - 48,34), AccessibleName = "UDP-порты" };
             _inUdp.ValueChanged += delegate { _inUdp.Invalid = false; RefreshGameLabels(); }; modes.Controls.Add(_inUdp);
             _lblGameEffective = Ui.Label("",Theme.Muted,Theme.Small,new Point(16,160),new Size(672,20)); modes.Controls.Add(_lblGameEffective);
             _lblGameWarn = Ui.Label("",Theme.Dim,Theme.Small,new Point(16,184),new Size(672,24)); modes.Controls.Add(_lblGameWarn);

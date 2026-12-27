@@ -426,6 +426,7 @@ namespace Trickster
                 btnMax.AccessibleName = WindowState == FormWindowState.Maximized ? "Восстановить окно" : "Развернуть окно";
             };
             Controls.Add(btnMax);
+            Resize += delegate { btnMax.AccessibleName = WindowState == FormWindowState.Maximized ? "Восстановить окно" : "Развернуть окно"; };
             WinButton btnClose = new WinButton("✕", true) { Location = new Point(W - 46, 12), Anchor = AnchorStyles.Top | AnchorStyles.Right };
             btnClose.Click += delegate { Close(); };
             Controls.Add(btnClose);
@@ -536,7 +537,7 @@ namespace Trickster
             _customSwatch.Click += delegate { ApplyAccent(Palette.Length); };
             _swatches.Add(_customSwatch); appearance.Controls.Add(_customSwatch);
 
-            _accentInput = new DarkInput(_accentHex) { Location = new Point(16,64), Size = new Size(120,30), Placeholder = "FFB454" };
+            _accentInput = new DarkInput(_accentHex) { Location = new Point(16,64), Size = new Size(120,30), Placeholder = "FFB454", AccessibleName = "Свой цвет акцента (HEX)" };
             _accentInput.Submitted += delegate { ApplyCustomAccent(); };
             appearance.Controls.Add(_accentInput);
             AccentButton accentApply = new AccentButton("Применить") { Location = new Point(146,64), Size = new Size(120,30) };

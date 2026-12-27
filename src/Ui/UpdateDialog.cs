@@ -48,6 +48,7 @@ namespace Trickster
             Controls.Add(_lbl);
 
             _body = new RichTextBox();
+            _body.AccessibleName = "Описание обновления";
             _body.Location = new Point(28, 96);
             _body.Size = new Size(504, 200);
             _body.ReadOnly = true;

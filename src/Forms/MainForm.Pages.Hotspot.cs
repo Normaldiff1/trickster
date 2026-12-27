@@ -91,12 +91,12 @@ namespace Trickster
             _lblHotspotLink = Ui.Label(wifi, "", Theme.Small, Theme.Dim, 388, 10, 300, 20);
             _lblHotspotLink.TextAlign = ContentAlignment.MiddleRight;
             Ui.Label(wifi, "ИМЯ ТОЧКИ (SSID)", Theme.Micro, Theme.Dim, 16, 34, 280, 16);
-            _hotspotSsidInput = new DarkInput("") { Location = new Point(16, 52), Size = new Size(284, 32), Placeholder = "имя сети" };
+            _hotspotSsidInput = new DarkInput("") { Location = new Point(16, 52), Size = new Size(284, 32), Placeholder = "имя сети", AccessibleName = "Имя точки доступа (SSID)" };
             _hotspotSsidInput.ValueChanged += delegate { if (!_hotspotFilling) _hotspotDirty = true; };
             _hotspotSsidInput.Submitted += delegate { ApplyHotspotWifi(); };
             wifi.Controls.Add(_hotspotSsidInput);
             Ui.Label(wifi, "ПАРОЛЬ (8–63 СИМВОЛА)", Theme.Micro, Theme.Dim, 316, 34, 224, 16);
-            _hotspotPassInput = new DarkInput("") { Location = new Point(316, 52), Size = new Size(224, 32), Placeholder = "не короче 8 символов" };
+            _hotspotPassInput = new DarkInput("") { Location = new Point(316, 52), Size = new Size(224, 32), Placeholder = "не короче 8 символов", AccessibleName = "Пароль точки доступа" };
             _hotspotPassInput.ValueChanged += delegate { if (!_hotspotFilling) _hotspotDirty = true; };
             _hotspotPassInput.Submitted += delegate { ApplyHotspotWifi(); };
             wifi.Controls.Add(_hotspotPassInput);

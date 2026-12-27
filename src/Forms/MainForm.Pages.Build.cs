@@ -118,6 +118,7 @@ namespace Trickster
             Ui.Label(results,"2 замера на цель · учитывается лучшее время",Theme.Dim,Theme.Small,new Point(210,8),new Size(460,18));
             _benchLog = new RichTextBox
             {
+                AccessibleName = "Результаты проверки стратегий",
                 Location = new Point(16,40), Size = new Size(656,264), ReadOnly = true,
                 BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text,
                 Font = Theme.Mono, WordWrap = true, ScrollBars = RichTextBoxScrollBars.None,
@@ -517,6 +518,7 @@ namespace Trickster
 
             _customList = new RichTextBox
             {
+                AccessibleName = "Мои стратегии",
                 Location = new Point(16,56), Size = new Size(296,224), ReadOnly = true,
                 BorderStyle = BorderStyle.None, BackColor = Theme.Field, ForeColor = Theme.Text,
                 Font = Theme.Mono, WordWrap = true, ScrollBars = RichTextBoxScrollBars.None
@@ -562,11 +564,12 @@ namespace Trickster
             losers.Click += delegate { RemoveLosers(); }; left.Controls.Add(losers);
             Ui.Label(left,"Генераторы создают варианты текущей стратегии.",Theme.Dim,Theme.Small,new Point(16,490),new Size(312,20));
 
-            _customName = new DarkInput("") { Location = new Point(16,56), Size = new Size(312,34) };
+            _customName = new DarkInput("") { Location = new Point(16,56), Size = new Size(312,34), AccessibleName = "Имя своей стратегии" };
             right.Controls.Add(_customName);
             Ui.Label(right,"Буквы, цифры и дефис; можно кириллицу. Пустое имя будет создано автоматически.",Theme.Dim,Theme.Small,new Point(16,96),new Size(312,36));
             _customArgs = new RichTextBox
             {
+                AccessibleName = "Аргументы winws",
                 Location = new Point(16,140), Size = new Size(296,182), BorderStyle = BorderStyle.None,
                 BackColor = Theme.Field, ForeColor = Theme.Text, Font = Theme.Mono,
                 WordWrap = true, ScrollBars = RichTextBoxScrollBars.None

@@ -237,7 +237,7 @@ namespace Trickster
             _empDomainCard = own;
             Ui.Label(own,"СВОИ ДОМЕНЫ",Theme.Micro,Theme.Dim,16,10,240,20);
             Ui.Label(own,"Добавь цель, которой нет в основном списке",Theme.Small,Theme.Muted,16,30,450,20);
-            _empDomainBox = new DarkInput("") { Location = new Point(16,56), Size = new Size(340,34) };
+            _empDomainBox = new DarkInput("") { Location = new Point(16,56), Size = new Size(340,34), AccessibleName = "Свой домен или адрес" };
             own.Controls.Add(_empDomainBox);
             AccentButton addOwn = new AccentButton("Добавить") { Size = new Size(110,34) };
             addOwn.Click += delegate { AddOwnDomain(); };
@@ -1766,6 +1766,7 @@ namespace Trickster
 
                 Label ackLabel = Ui.Label("Сдвиг TCP ack (0 — выкл)", Theme.Text, Theme.Small, new Point(16,46), new Size(180,20));
                 DarkInput ack = new DarkInput("");
+                ack.AccessibleName = "Сдвиг TCP ack (0 — выкл)";
                 ack.Location = new Point(200,42);
                 ack.Size = new Size(160,30);
                 ack.Value = TricksterEngine.FakeAckDrop.ToString();

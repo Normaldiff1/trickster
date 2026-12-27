@@ -278,6 +278,13 @@ namespace Trickster
         private bool _hover, _down;
         private bool _primary;
         private string _textBefore = "";
+        private bool _customName;
+        // Явно заданное имя не затирается сменой текста, даже если совпадало с прежним текстом.
+        public new string AccessibleName
+        {
+            get { return base.AccessibleName; }
+            set { base.AccessibleName = value; _customName = !string.IsNullOrEmpty(value); }
+        }
         public bool Primary
         {
             get { return _primary; }
@@ -294,7 +301,7 @@ namespace Trickster
                 ControlStyles.Selectable | ControlStyles.SupportsTransparentBackColor, true);
             Size = new Size(140, 34); Font = Theme.Body; Cursor = Cursors.Hand;
             BackColor = Color.Transparent; TabStop = true;
-            AccessibleRole = AccessibleRole.PushButton; AccessibleName = text;
+            AccessibleRole = AccessibleRole.PushButton; base.AccessibleName = text;
         }
 
         protected override AccessibleObject CreateAccessibilityInstance()
@@ -307,10 +314,10 @@ namespace Trickster
             string old = _textBefore;
             _textBefore = Text;
             base.OnTextChanged(e);
-            // Явно заданное имя (не совпадающее с прежним текстом) не затираем.
-            if (string.IsNullOrEmpty(AccessibleName) || AccessibleName == old)
+            // Явно заданное имя не затираем; иначе имя следует за текстом кнопки.
+            if (!_customName && (string.IsNullOrEmpty(AccessibleName) || AccessibleName == old))
             {
-                AccessibleName = Text;
+                base.AccessibleName = Text;
                 AccessibilityNotifyClients(AccessibleEvents.NameChange, -1);
             }
         }

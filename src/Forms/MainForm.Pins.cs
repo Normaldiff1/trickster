@@ -150,6 +150,7 @@ namespace Trickster
             dlg.Controls.Add(head);
 
             DarkInput box = new DarkInput("");
+            box.AccessibleName = "Домен для закрепления IP";
             box.Location = new Point(16, 36);
             box.Size = new Size(388, 32);
             dlg.Controls.Add(box);

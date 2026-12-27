@@ -202,6 +202,16 @@ namespace Trickster
                     abTest.Text = "Третий";
                     if (abTest.AccessibleName != "Особое имя") return "feature-ui: FAIL button accessible custom name";
                 }
+                using (AccentButton abExplicit = new AccentButton("Один"))
+                {
+                    // Имя, заданное снаружи и совпавшее с текущим текстом, всё равно считается явным.
+                    abExplicit.AccessibleName = "Один";
+                    abExplicit.Text = "Два";
+                    if (abExplicit.AccessibleName != "Один") return "feature-ui: FAIL button explicit same name";
+                    abExplicit.AccessibleName = null;
+                    abExplicit.Text = "Три";
+                    if (abExplicit.AccessibleName != "Три") return "feature-ui: FAIL button auto name after reset";
+                }
                 using (DarkInput diTest = new DarkInput("") { Placeholder = "example.com", AccessibleName = "Свой хост для диагностики" })
                 {
                     TextBox inner = null;

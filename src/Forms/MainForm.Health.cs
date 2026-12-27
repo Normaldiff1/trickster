@@ -742,6 +742,7 @@ namespace Trickster
             Ui.Label(listCard,"СОХРАНЁННЫЕ ПРОФИЛИ",Theme.Micro,Theme.Dim,16,10,300,20);
             Ui.Label(listCard,"двойной клик или клик по строке — применить",Theme.Small,Theme.Muted,16,30,370,20);
             _profileList = new RichTextBox();
+            _profileList.AccessibleName = "Сохранённые профили";
             _profileList.Location = new Point(16,56); _profileList.Size = new Size(364,242);
             _profileList.ReadOnly = true; _profileList.BorderStyle = BorderStyle.None;
             _profileList.BackColor = Theme.Field; _profileList.ForeColor = Theme.Text; _profileList.Font = Theme.Mono;
@@ -756,7 +757,7 @@ namespace Trickster
             SlimScroll sc = new SlimScroll(_profileList) { Location = new Point(388,56), Size = new Size(6,242) };
             listCard.Controls.Add(sc);
             Label lblName = Ui.Label(listCard,"ИМЯ НОВОГО ПРОФИЛЯ",Theme.Micro,Theme.Dim,16,314,280,18);
-            _profileName = new DarkInput("") { Location = new Point(16,338), Size = new Size(280,36) };
+            _profileName = new DarkInput("") { Location = new Point(16,338), Size = new Size(280,36), AccessibleName = "Имя нового профиля" };
             listCard.Controls.Add(_profileName);
             AccentButton save = new AccentButton("Сохранить текущие") { Primary = true, Location = new Point(16,390), Size = new Size(200,34) };
             save.Click += delegate { SaveProfileFromCurrent(); }; listCard.Controls.Add(save);
@@ -1204,6 +1205,7 @@ namespace Trickster
             Panel resultCard = _diagResultCard;
             Ui.Label(resultCard,"РЕЗУЛЬТАТ ПРОВЕРКИ",Theme.Micro,Theme.Dim,16,10,340,20);
             _diagBox = new RichTextBox();
+            _diagBox.AccessibleName = "Результат проверки";
             _diagBox.Location = new Point(16,40); _diagBox.Size = new Size(656,208);
             _diagBox.ReadOnly = true; _diagBox.BorderStyle = BorderStyle.None;
             // Поле того же цвета, что карточка: иначе под ним видна полоса-«подложка» и двойной край

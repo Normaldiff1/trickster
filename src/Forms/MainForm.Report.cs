@@ -121,6 +121,7 @@ namespace Trickster
             logCard.Controls.Add(_logPause);
             _logPause.BringToFront();
             _log = new RichTextBox();
+            _log.AccessibleName = "Журнал событий";
             _log.Location = new Point(16,40); _log.Size = new Size(656,424);
             _log.ReadOnly = true; _log.BorderStyle = BorderStyle.None;
             _log.BackColor = Theme.Field; _log.ForeColor = Theme.Text; _log.Font = Theme.Mono;
