@@ -504,6 +504,7 @@ namespace Trickster
             Ui.Label(tuning,"ТОНКАЯ НАСТРОЙКА",Theme.Micro,Theme.Dim,16,8,300,20);
             _slRepeat = new SliderBar
             {
+                Name = "RepeatSlider",
                 Caption = "Повторы имитаций движка", Suffix = "", ZeroText = "по умолчанию",
                 Min = 0, Max = 20, Step = 1, Location = new Point(16,28), Size = new Size(672,60)
             };

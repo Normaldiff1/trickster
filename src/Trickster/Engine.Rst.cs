@@ -126,15 +126,29 @@ namespace Trickster
 			}
 		}
 
+		// Ключ дедупа «первой строки»: у служебных ключей голоса, QUIC, UDP, подделок и матрицы (voice:*, quic:*,
+		// udp-unknown:*, udp-frag2:*, fake:*, matrix:*, trick:*) в тексте бывают меняющиеся числа (размер пакета, счётчики, коды),
+		// поэтому ключ у них — только сам ключ; у хостов и rst-строк — ключ + текст, чтобы разные сообщения не склеивались.
+		internal static string LogFirstKey(string sni, string what)
+		{
+			if (sni == null) return sni + what;
+			if (sni.StartsWith("voice:", StringComparison.Ordinal) || sni.StartsWith("quic:", StringComparison.Ordinal) ||
+				sni.StartsWith("udp-unknown:", StringComparison.Ordinal) || sni.StartsWith("udp-frag2:", StringComparison.Ordinal) ||
+				sni.StartsWith("fake:", StringComparison.Ordinal) ||
+				sni.StartsWith("matrix:", StringComparison.Ordinal) || sni.StartsWith("trick:", StringComparison.Ordinal))
+				return sni;
+			return sni + what;
+		}
+
 		private static void LogFirst(string sni, string what)
 		{
-			string item = sni + what;
+			string item = LogFirstKey(sni, what);
 			bool flag;
 			if (sni == null || !sni.StartsWith("rst:", StringComparison.Ordinal))
 			{
 				lock (LoggedSni)
 				{
-					flag = LoggedSni.Count < 300 && LoggedSni.Add(item);
+					flag = LoggedSni.Count < 1000 && LoggedSni.Add(item);
 				}
 			}
 			else

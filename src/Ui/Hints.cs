@@ -104,6 +104,7 @@ namespace Trickster
         public static void Attach(Control c, string text)
         {
             if (c == null || string.IsNullOrEmpty(text)) return;
+            if (string.IsNullOrEmpty(c.AccessibleDescription)) c.AccessibleDescription = text;
 
             c.MouseEnter += delegate
             {

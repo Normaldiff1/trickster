@@ -71,6 +71,12 @@ Write-Host ("Списки целей: {0} МБ, файлов: {1}" -f $targetsMb
 $fw = Join-Path $env:WINDIR 'Microsoft.NET\Framework64\v4.0.30319'
 $csc = Join-Path $fw 'csc.exe'
 if (-not (Test-Path -LiteralPath $csc)) { throw "csc.exe не найден: $csc" }
+# UIA-провайдер ползунка (RangeValuePattern) — сборки WPF из той же .NET Framework.
+$wpf = Join-Path $fw 'WPF'
+foreach ($uiaDll in @('UIAutomationProvider.dll', 'UIAutomationTypes.dll', 'WindowsBase.dll'))
+{
+    if (-not (Test-Path -LiteralPath (Join-Path $wpf $uiaDll))) { throw "Не найдена сборка UIA: $uiaDll" }
+}
 
 $cscArgs = @(
     '/nologo'
@@ -89,6 +95,9 @@ $cscArgs = @(
     '/r:System.IO.Compression.dll'
     '/r:System.Web.Extensions.dll'
     '/r:System.Xml.Linq.dll'
+    "/r:$(Join-Path $wpf 'UIAutomationProvider.dll')"
+    "/r:$(Join-Path $wpf 'UIAutomationTypes.dll')"
+    "/r:$(Join-Path $wpf 'WindowsBase.dll')"
 )
 $cscArgs += $sources
 

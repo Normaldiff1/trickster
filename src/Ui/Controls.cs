@@ -1,7 +1,11 @@
 // ── Trickster · контролы дизайн-системы (GDI+, без сторонних библиотек) ───────
 using System;
+using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Runtime.InteropServices;
+using System.Windows.Automation;
+using System.Windows.Automation.Provider;
 using System.Windows.Forms;
 
 namespace Trickster
@@ -172,6 +176,9 @@ namespace Trickster
     {
         private float _value = 0.7f;
         private bool _drag;
+        private SliderUiaProvider _uia;
+        private const int WmGetObject = 0x003D;
+        private static readonly IntPtr UiaRootObjectId = new IntPtr(-25);
         public event EventHandler ValueChanged;
         public float Min { get; set; }
         public float Max { get; set; }
@@ -200,8 +207,18 @@ namespace Trickster
                 float v = Math.Max(Min, Math.Min(Max, value));
                 if (Step > 0) v = Min + (float)Math.Round((v-Min)/Step)*Step;
                 if (Math.Abs(_value-v) < 0.0001f) return;
+                float old = _value;
                 _value = v; Invalidate();
                 AccessibilityNotifyClients(AccessibleEvents.ValueChange, -1);
+                if (_uia != null && AutomationInteropProvider.ClientsAreListening)
+                {
+                    try
+                    {
+                        AutomationInteropProvider.RaiseAutomationPropertyChangedEvent(_uia,
+                            new AutomationPropertyChangedEventArgs(RangeValuePatternIdentifiers.ValueProperty, (double)old, (double)_value));
+                    }
+                    catch { }
+                }
                 if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
             }
         }
@@ -235,6 +252,31 @@ namespace Trickster
             return new SliderAccessibleObject(this);
         }
 
+        // UIA-клиент (экранный диктор, автоматизация) спрашивает у окна ползунка провайдера
+        // через WM_GETOBJECT с UiaRootObjectId. MSAA-объект выше отдаёт только строку значения.
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == WmGetObject && m.LParam == UiaRootObjectId)
+            {
+                if (_uia == null) _uia = new SliderUiaProvider(this);
+                m.Result = AutomationInteropProvider.ReturnRawElementProvider(Handle, m.WParam, m.LParam, _uia);
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        internal float SmallChangeValue { get { return Step > 0 ? Step : 0.01f; } }
+
+        internal float LargeChangeValue
+        {
+            get
+            {
+                float small = SmallChangeValue, large = small * 5f, span = Max - Min;
+                if (large > span) large = span;
+                return large > 0 ? large : small;
+            }
+        }
+
         private void SetFromX(int x)
         {
             int pad = Math.Max(8, (int)(8*DeviceDpi/96f));
@@ -247,8 +289,12 @@ namespace Trickster
         protected override void OnKeyDown(KeyEventArgs e)
         {
             base.OnKeyDown(e);
-            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) { Value -= Step > 0 ? Step : 0.01f; e.Handled = true; }
-            if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) { Value += Step > 0 ? Step : 0.01f; e.Handled = true; }
+            if (e.KeyCode == Keys.Left || e.KeyCode == Keys.Down) { Value -= SmallChangeValue; e.Handled = true; }
+            else if (e.KeyCode == Keys.Right || e.KeyCode == Keys.Up) { Value += SmallChangeValue; e.Handled = true; }
+            else if (e.KeyCode == Keys.PageDown) { Value -= LargeChangeValue; e.Handled = true; }
+            else if (e.KeyCode == Keys.PageUp) { Value += LargeChangeValue; e.Handled = true; }
+            else if (e.KeyCode == Keys.Home) { Value = Min; e.Handled = true; }
+            else if (e.KeyCode == Keys.End) { Value = Max; e.Handled = true; }
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
@@ -270,6 +316,81 @@ namespace Trickster
             int x = pad+(int)(track.Width*t);
             g.FillEllipse(new SolidBrush(Theme.Accent), x-6*u,cy-6*u,12*u,12*u);
             if (Focused) g.DrawEllipse(new Pen(Theme.Text,1.2f),x-8*u,cy-8*u,16*u,16*u);
+        }
+    }
+
+    // UIA-провайдер ползунка: отдаёт RangeValuePattern (числовой диапазон, шаг и запись значения).
+    // Без него средствам чтения с экрана был доступен только MSAA-слайдер со строкой «по умолчанию».
+    [ComVisible(true)]
+    [ClassInterface(ClassInterfaceType.None)]
+    public sealed class SliderUiaProvider : IRawElementProviderSimple, IRangeValueProvider
+    {
+        private readonly SliderBar _bar;
+        private IRawElementProviderSimple _host;
+        private static readonly int Pid = Process.GetCurrentProcess().Id;
+
+        internal SliderUiaProvider(SliderBar bar) { _bar = bar; }
+
+        public ProviderOptions ProviderOptions { get { return ProviderOptions.ServerSideProvider; } }
+
+        public IRawElementProviderSimple HostRawElementProvider
+        {
+            get
+            {
+                if (_host == null && _bar.IsHandleCreated) _host = AutomationInteropProvider.HostProviderFromHandle(_bar.Handle);
+                return _host;
+            }
+        }
+
+        public object GetPatternProvider(int patternId)
+        {
+            return patternId == RangeValuePatternIdentifiers.Pattern.Id ? this : null;
+        }
+
+        public object GetPropertyValue(int propertyId)
+        {
+            if (propertyId == AutomationElementIdentifiers.NameProperty.Id)
+                return string.IsNullOrEmpty(_bar.AccessibleName) ? _bar.Caption : _bar.AccessibleName;
+            if (propertyId == AutomationElementIdentifiers.ControlTypeProperty.Id) return ControlType.Slider;
+            if (propertyId == AutomationElementIdentifiers.LocalizedControlTypeProperty.Id) return "ползунок";
+            if (propertyId == AutomationElementIdentifiers.IsControlElementProperty.Id) return true;
+            if (propertyId == AutomationElementIdentifiers.IsContentElementProperty.Id) return true;
+            if (propertyId == AutomationElementIdentifiers.IsEnabledProperty.Id) return _bar.Enabled;
+            if (propertyId == AutomationElementIdentifiers.IsKeyboardFocusableProperty.Id) return _bar.TabStop && _bar.Enabled;
+            if (propertyId == AutomationElementIdentifiers.HasKeyboardFocusProperty.Id) return _bar.Focused;
+            if (propertyId == AutomationElementIdentifiers.IsOffscreenProperty.Id)
+                return !_bar.IsHandleCreated || !_bar.Visible || _bar.Width <= 0 || _bar.Height <= 0;
+            if (propertyId == AutomationElementIdentifiers.IsRangeValuePatternAvailableProperty.Id) return true;
+            if (propertyId == AutomationElementIdentifiers.AutomationIdProperty.Id)
+                return !string.IsNullOrEmpty(_bar.Name) ? _bar.Name : (_bar.IsHandleCreated ? _bar.Handle.ToInt64().ToString() : "");
+            if (propertyId == AutomationElementIdentifiers.HelpTextProperty.Id) return _bar.AccessibleDescription ?? "";
+            if (propertyId == AutomationElementIdentifiers.ClassNameProperty.Id) return "SliderBar";
+            if (propertyId == AutomationElementIdentifiers.FrameworkIdProperty.Id) return "WinForms";
+            if (propertyId == AutomationElementIdentifiers.ProcessIdProperty.Id) return Pid;
+            if (propertyId == AutomationElementIdentifiers.NativeWindowHandleProperty.Id)
+                return _bar.IsHandleCreated ? unchecked((int)_bar.Handle.ToInt64()) : 0;
+            if (propertyId == AutomationElementIdentifiers.OrientationProperty.Id) return OrientationType.Horizontal;
+            if (propertyId == AutomationElementIdentifiers.BoundingRectangleProperty.Id)
+            {
+                if (!_bar.IsHandleCreated) return System.Windows.Rect.Empty;
+                Rectangle r = _bar.RectangleToScreen(_bar.ClientRectangle);
+                return new System.Windows.Rect(r.X, r.Y, r.Width, r.Height);
+            }
+            return null;
+        }
+
+        public double Value { get { return _bar.Value; } }
+        public bool IsReadOnly { get { return !_bar.Enabled; } }
+        public double Maximum { get { return _bar.Max; } }
+        public double Minimum { get { return _bar.Min; } }
+        public double LargeChange { get { return _bar.LargeChangeValue; } }
+        public double SmallChange { get { return _bar.SmallChangeValue; } }
+
+        public void SetValue(double value)
+        {
+            if (!_bar.Enabled) throw new ElementNotEnabledException();
+            if (double.IsNaN(value) || value < _bar.Min || value > _bar.Max) throw new ArgumentOutOfRangeException("value");
+            _bar.Value = (float)value;
         }
     }
 

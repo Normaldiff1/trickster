@@ -111,7 +111,8 @@ namespace Trickster
                 FlowLane l = Lanes[i];
                 if (!l.Relay && (now - l.SeenAt).TotalSeconds > 90.0)
                 {
-                    ForgetTrick(l.Host);
+                    // Приём за хостом помним: строка «хост → приём» пишется в журнал один раз за запуск,
+                    // а полоса возвращается по живому трафику — без памяти она стала бы «напрямую».
                     Lanes.RemoveAt(i);
                 }
             }

@@ -4,6 +4,8 @@ using System.Drawing;
 using System.Net;
 using System.Threading;
 using System.Threading.Tasks;
+using System.Windows.Automation;
+using System.Windows.Automation.Provider;
 using System.Windows.Forms;
 
 namespace Trickster
@@ -225,6 +227,33 @@ namespace Trickster
                     if (sbTest.AccessibilityObject.Value != "по умолчанию") return "feature-ui: FAIL slider accessible zero";
                     sbTest.Value = 3;
                     if (sbTest.AccessibilityObject.Value != "3") return "feature-ui: FAIL slider accessible value";
+                    SliderUiaProvider suia = new SliderUiaProvider(sbTest);
+                    if (suia.GetPatternProvider(RangeValuePatternIdentifiers.Pattern.Id) != suia) return "feature-ui: FAIL slider uia pattern";
+                    if (suia.GetPatternProvider(10000) != null) return "feature-ui: FAIL slider uia foreign pattern";
+                    if (suia.GetPropertyValue(AutomationElementIdentifiers.ControlTypeProperty.Id) != ControlType.Slider) return "feature-ui: FAIL slider uia control type";
+                    if (!object.Equals(suia.GetPropertyValue(AutomationElementIdentifiers.NameProperty.Id), "Повторы имитаций движка")) return "feature-ui: FAIL slider uia name";
+                    if (!object.Equals(suia.GetPropertyValue(AutomationElementIdentifiers.IsRangeValuePatternAvailableProperty.Id), true)) return "feature-ui: FAIL slider uia available";
+                    if (!object.Equals(suia.GetPropertyValue(AutomationElementIdentifiers.IsEnabledProperty.Id), true)) return "feature-ui: FAIL slider uia enabled";
+                    IRangeValueProvider rv = suia;
+                    if (rv.Minimum != 0 || rv.Maximum != 20 || rv.SmallChange != 1 || rv.LargeChange != 5 || rv.Value != 3 || rv.IsReadOnly) return "feature-ui: FAIL slider uia range";
+                    rv.SetValue(7.4);
+                    if (sbTest.Value != 7 || rv.Value != 7) return "feature-ui: FAIL slider uia set";
+                    bool suiaThrew = false;
+                    try { rv.SetValue(-1); } catch (ArgumentOutOfRangeException) { suiaThrew = true; }
+                    if (!suiaThrew || sbTest.Value != 7) return "feature-ui: FAIL slider uia low";
+                    suiaThrew = false;
+                    try { rv.SetValue(double.NaN); } catch (ArgumentOutOfRangeException) { suiaThrew = true; }
+                    if (!suiaThrew) return "feature-ui: FAIL slider uia nan";
+                    sbTest.Enabled = false;
+                    if (!rv.IsReadOnly) return "feature-ui: FAIL slider uia readonly";
+                    bool suiaDisabled = false;
+                    try { rv.SetValue(5); } catch (ElementNotEnabledException) { suiaDisabled = true; }
+                    if (!suiaDisabled || sbTest.Value != 7) return "feature-ui: FAIL slider uia disabled";
+                    sbTest.Enabled = true;
+                    rv.SetValue(20);
+                    if (sbTest.Value != 20 || rv.Value != 20) return "feature-ui: FAIL slider uia max";
+                    rv.SetValue(0);
+                    if (sbTest.Value != 0 || sbTest.AccessibilityObject.Value != "по умолчанию") return "feature-ui: FAIL slider uia zero";
                 }
                 using (StrategyChip scTest = new StrategyChip(new Strategy { Name = "Тест" }))
                 {
@@ -339,6 +368,20 @@ namespace Trickster
                 board.UpdateDirectLive("x.example\t162.159.135.232\t4096\t1000\n", now.AddSeconds(20));
                 FlowLane xb = board.Find("x.example");
                 if (xb == null || xb.Trick != "fakedsplit" || xb.Family != "fakedsplit") return "feature-ui: FAIL flow lane family restored";
+                // Полоса, ушедшая по простою (>90 с), возвращается по живому трафику с тем же приёмом и семейством.
+                board.Feed("Трикстер: idle.example → fake", now.AddSeconds(21));
+                board.Age(now.AddSeconds(120));
+                if (board.Find("idle.example") != null) return "feature-ui: FAIL flow age removes lane";
+                board.UpdateDirectLive("idle.example\t142.250.74.9\t8192\t1000\n", now.AddSeconds(121));
+                FlowLane idle = board.Find("idle.example");
+                if (idle == null || idle.Trick != "fake" || idle.Family != "fake") return "feature-ui: FAIL flow age keeps trick";
+                // Голосовой «voice:new» несёт размер пакета — ключ дедупа без него, иначе голос съедает лимит строк.
+			if (TricksterEngine.LogFirstKey("voice:new:50004:2", " голос: поток → 1.2.3.4:50004, первый вид 2, размер 640") != TricksterEngine.LogFirstKey("voice:new:50004:2", " голос: поток → 1.2.3.4:50004, первый вид 2, размер 1200")) return "feature-ui: FAIL voice log key";
+			if (TricksterEngine.LogFirstKey("voice:in:2:50001", " голос: ВХОДЯЩИЙ RTP/RTCP на порт 50001 (120 б)") != TricksterEngine.LogFirstKey("voice:in:2:50001", " голос: ВХОДЯЩИЙ RTP/RTCP на порт 50001 (160 б)")) return "feature-ui: FAIL voice in log key";
+			if (TricksterEngine.LogFirstKey("quic:ok", " поддельный QUIC Initial ушёл (1200 б)") != TricksterEngine.LogFirstKey("quic:ok", " поддельный QUIC Initial ушёл (1250 б)")) return "feature-ui: FAIL quic log key";
+			if (TricksterEngine.LogFirstKey("rst:sup:youtu.be", " RST нашего потока к цели отброшен (идёт проверка)") == TricksterEngine.LogFirstKey("rst:sup:youtu.be", " RST нашего потока к цели отброшен (свежий приём, лимит не исчерпан)")) return "feature-ui: FAIL rst log key";
+			if (TricksterEngine.LogFirstKey("udp-check.example.com", " → fake") == TricksterEngine.LogFirstKey("udp-check.example.com", " → hostfakesplit (www.google.com)")) return "feature-ui: FAIL udp host log key";
+			if (TricksterEngine.LogFirstKey("rr3---sn-jvhnu5g-n8me.googlevideo.com", " → fake") == TricksterEngine.LogFirstKey("rr3---sn-jvhnu5g-n8me.googlevideo.com", " → hostfakesplit (www.google.com)")) return "feature-ui: FAIL host log key";
                 FlowBoard demo = new FlowBoard();
                 demo.SeedDemo(now);
                 FlowLane dg = demo.Find("www.google.com");
