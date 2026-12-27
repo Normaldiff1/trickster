@@ -190,6 +190,7 @@ namespace Trickster
             if (s.StartsWith("split-pos", StringComparison.Ordinal)) return "split";
             if (s == "fake") return "fake";
             if (s == "без приёма") return "direct";
+            if (s == "без обхода") return "direct";
             if (s.StartsWith("своя #", StringComparison.Ordinal)) return "custom";
             return "";
         }
@@ -421,6 +422,20 @@ namespace Trickster
             _animStart = DateTime.UtcNow;
             _paused = false;
             Invalidate();
+        }
+
+        /// <summary>Выбирает карточку по ключу семейства (hfs, fake, split, …).</summary>
+        internal void SelectKey(string key)
+        {
+            for (int i = 0; i < _cards.Count; i++)
+            {
+                if (_cards[i].Key == key) { Select(i); return; }
+            }
+        }
+
+        internal string SelectedKey
+        {
+            get { return (_selected >= 0 && _selected < _cards.Count) ? _cards[_selected].Key : ""; }
         }
 
         internal void StartLive()

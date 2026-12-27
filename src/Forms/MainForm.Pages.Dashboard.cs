@@ -17,8 +17,19 @@ namespace Trickster
             _flowView = new FlowView();
             _flowView.Dock = DockStyle.Fill;
             _flowView.Power.Click += delegate { ToggleByUser(); };
+            _flowView.LaneActivated += delegate(string host, string family) { OpenTrickFromFlow(host, family); };
             p.Controls.Add(_flowView);
             RefreshDashboardLive();
+        }
+
+        // Клик по строке «Потока»: открыть «Приёмы» с карточкой семейства этого приёма.
+        // family — уже ключ семейства (hfs, fake, split, disorder, fakedsplit, direct, custom),
+        // а не короткое имя полосы: «fakedsplit» у полосы бывает и у приёма 6, и у «fakedsplit (tls mod)».
+        private void OpenTrickFromFlow(string host, string family)
+        {
+            if (string.IsNullOrEmpty(family) || _labView == null) return;
+            if (_currentPage != "lab") ShowPage("lab");
+            _labView.SelectKey(family);
         }
 
         private bool DashboardEngineRunning()

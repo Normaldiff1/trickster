@@ -307,14 +307,18 @@ namespace Trickster
                 board.Feed("Трикстер: youtubei.googleapis.com → fake", now);
                 FlowLane yt = board.Find("youtubei.googleapis.com");
                 if (yt == null || yt.Trick != "fake" || yt.Kind != 0 || yt.Relay) return "feature-ui: FAIL flow feed trick";
+                if (yt.Family != "fake") return "feature-ui: FAIL flow lane family fake";
                 board.Feed("Трикстер: youtubei.googleapis.com не пробилось fake → переключаюсь на fake+multisplit+seqovl (запомнил за хостом)", now.AddSeconds(1));
                 if (yt.OldTrick != "fake" || yt.Trick != "multisplit" || yt.Kind != 1 || !yt.Hot(now.AddSeconds(2))) return "feature-ui: FAIL flow feed failover";
+                if (yt.Family != "split") return "feature-ui: FAIL flow lane family failover";
                 board.Feed("Трикстер: redirector.googlevideo.com — fake не помог дважды, хост без обхода (30 мин, потом проверю снова)", now);
                 FlowLane rd = board.Find("redirector.googlevideo.com");
                 if (rd == null || rd.Trick != "без обхода" || rd.Kind != 4) return "feature-ui: FAIL flow feed off";
+                if (rd.Family != "direct") return "feature-ui: FAIL flow lane family off";
                 board.UpdateRelayLive("rr3---sn-jvhnu5g-n8ml.googlevideo.com\t142.250.74.46\t4096\t41\nwww.google.com\t142.250.74.1\t2048\t12\n", now.AddSeconds(3));
                 FlowLane rl = board.Find("rr3---sn-jvhnu5g-n8ml.googlevideo.com");
                 if (rl == null || !rl.Relay || rl.Kind != 2 || rl.Trick != "релей" || rl.Ms < 40 || rl.Ms > 42) return "feature-ui: FAIL flow relay lane";
+                if (rl.Family != "") return "feature-ui: FAIL flow lane family relay";
                 board.Feed("Трикстер: www.google.com → fake", now.AddSeconds(4));
                 FlowLane gg = board.Find("www.google.com");
                 if (gg == null || !gg.Relay || gg.Kind != 2 || gg.Trick != "релей") return "feature-ui: FAIL flow relay keeps lane";
@@ -323,6 +327,30 @@ namespace Trickster
                 board.UpdateDirectLive("rr1---sn-test.googlevideo.com\t142.250.74.9\t8192\t1000\n", now.AddSeconds(6));
                 FlowLane dl = board.Find("rr1---sn-test.googlevideo.com");
                 if (dl == null || dl.Relay || dl.Trick != "напрямую" || dl.Kind != 4) return "feature-ui: FAIL flow direct lane";
+                if (dl.Family != "") return "feature-ui: FAIL flow lane family direct";
+                // «fakedsplit» у полосы — это и приём 6 (fake+fakedsplit), и «fakedsplit (tls mod)»;
+                // семейство для клика берётся из исходного имени приёма, а не из короткой подписи.
+                board.Feed("Трикстер: discord.com → fake+fakedsplit", now.AddSeconds(7));
+                FlowLane dc = board.Find("discord.com");
+                if (dc == null || dc.Trick != "fakedsplit" || dc.Family != "fakedsplit") return "feature-ui: FAIL flow lane family fakedsplit";
+                board.Feed("Трикстер: telegram.org → fakedsplit (tls mod)", now.AddSeconds(8));
+                FlowLane tg = board.Find("telegram.org");
+                if (tg == null || tg.Trick != "fakedsplit" || tg.Family != "split") return "feature-ui: FAIL flow lane family tls mod";
+                // Вытесненная полоса (>10) возвращается через прямой трафик: приём и семейство — из памяти.
+                board.Feed("Трикстер: h0.example → fake", now.AddSeconds(9));
+                board.Feed("Трикстер: h1.example → fake", now.AddSeconds(10));
+                board.Feed("Трикстер: h2.example → fake", now.AddSeconds(11));
+                board.Feed("Трикстер: h3.example → fake", now.AddSeconds(12));
+                board.Feed("Трикстер: x.example → fake+fakedsplit", now.AddSeconds(13));
+                board.Feed("Трикстер: h4.example → fake", now.AddSeconds(14));
+                if (board.Find("x.example") != null) return "feature-ui: FAIL flow drop oldest";
+                board.UpdateDirectLive("x.example\t162.159.135.232\t4096\t1000\n", now.AddSeconds(20));
+                FlowLane xb = board.Find("x.example");
+                if (xb == null || xb.Trick != "fakedsplit" || xb.Family != "fakedsplit") return "feature-ui: FAIL flow lane family restored";
+                FlowBoard demo = new FlowBoard();
+                demo.SeedDemo(now);
+                FlowLane dg = demo.Find("www.google.com");
+                if (dg == null || dg.Family != "hfs") return "feature-ui: FAIL flow demo family";
                 if (FlowBoard.ShortTrick("http") != "http" || FlowBoard.ShortTrick(null) != "") return "feature-ui: FAIL flow empty trick";
                 if (TrickShow.FamilyForTrick("hostfakesplit (середина хоста)") != "hfs"
                     || TrickShow.FamilyForTrick("fake+multisplit+seqovl") != "split"
@@ -335,10 +363,23 @@ namespace Trickster
                     || TrickShow.FamilyForTrick("fake+fakedsplit") != "fakedsplit"
                     || TrickShow.FamilyForTrick("fake") != "fake"
                     || TrickShow.FamilyForTrick("без приёма") != "direct"
+                    || TrickShow.FamilyForTrick("без обхода") != "direct"
+                    || TrickShow.FamilyForTrick("hostfakesplit") != "hfs"
+                    || TrickShow.FamilyForTrick("multisplit") != "split"
+                    || TrickShow.FamilyForTrick("multidisorder") != "disorder"
+                    || TrickShow.FamilyForTrick("релей") != ""
+                    || TrickShow.FamilyForTrick("напрямую") != ""
                     || TrickShow.FamilyForTrick("своя #101") != "custom"
                     || TrickShow.FamilyForTrick("sabotage (эксперимент)") != ""
                     || TrickShow.FamilyForTrick(null) != "")
                     return "feature-ui: FAIL lab trick family";
+                using (LabView lvTest = new LabView())
+                {
+                    lvTest.SelectKey("disorder");
+                    if (lvTest.SelectedKey != "disorder") return "feature-ui: FAIL lab select key";
+                    lvTest.SelectKey("нет такого");
+                    if (lvTest.SelectedKey != "disorder") return "feature-ui: FAIL lab select unknown";
+                }
                 TrickShow tSplit = TrickShow.Find("split");
                 TrickShow tDisorder = TrickShow.Find("disorder");
                 TrickShow tFakeDs = TrickShow.Find("fakedsplit");

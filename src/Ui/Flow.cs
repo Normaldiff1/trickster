@@ -47,6 +47,8 @@ namespace Trickster
         internal string Host = "";
         internal string Ip = "";
         internal string Trick = "";
+        // Ключ семейства «Приёмов» из исходного имени приёма движка; "" — строка не открывает карточку.
+        internal string Family = "";
         internal string OldTrick = "";
         internal string Tag = "";
         internal int Kind;
@@ -81,6 +83,7 @@ namespace Trickster
         private readonly Dictionary<string, string> _trick = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, int> _kind = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
         private readonly Dictionary<string, string> _old = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        private readonly Dictionary<string, string> _family = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
 
         internal void Clear()
         {
@@ -88,6 +91,7 @@ namespace Trickster
             _trick.Clear();
             _kind.Clear();
             _old.Clear();
+            _family.Clear();
             TickerText = "";
             TickerAt = DateTime.MinValue;
         }
@@ -138,6 +142,7 @@ namespace Trickster
                 if (lane == null) lane = NewLane(host, now);
                 lane.OldTrick = ShortTrick(oldRaw);
                 lane.Trick = ShortTrick(newRaw);
+                lane.Family = TrickShow.FamilyForTrick(newRaw);
                 if (lane.OldTrick == lane.Trick) lane.OldTrick = "";
                 lane.Kind = KindFor(lane.Trick);
                 lane.Tag = "сменил приём";
@@ -161,6 +166,7 @@ namespace Trickster
                 if (lane == null) lane = NewLane(host, now);
                 lane.OldTrick = "";
                 lane.Trick = "без обхода";
+                lane.Family = "direct";
                 lane.Kind = 4;
                 lane.Tag = "";
                 lane.Waiting = false;
@@ -189,14 +195,18 @@ namespace Trickster
                     }
                     if (lane == null) lane = NewLane(host, now);
                     string trick = ShortTrick(raw);
+                    string fam = TrickShow.FamilyForTrick(raw);
+                    bool changed = false;
                     if (lane.Trick != trick)
                     {
                         lane.Trick = trick;
                         lane.Kind = KindFor(trick);
                         lane.Tag = "";
                         lane.Waiting = false;
-                        RememberTrick(lane);
+                        changed = true;
                     }
+                    if (lane.Family != fam) { lane.Family = fam; changed = true; }
+                    if (changed) RememberTrick(lane);
                     lane.SeenAt = now;
                     TickerText = host + ": " + trick + " · поток пошёл";
                     TickerAt = now;
@@ -300,6 +310,7 @@ namespace Trickster
                     lane.Relay = true;
                     lane.Kind = 2;
                     lane.Trick = "релей";
+                    lane.Family = "";
                     lane.OldTrick = "";
                     lane.Tag = "";
                     lane.Waiting = false;
@@ -437,6 +448,8 @@ namespace Trickster
             }
             string o;
             if (_old.TryGetValue(l.Host, out o)) l.OldTrick = o;
+            string f;
+            if (_family.TryGetValue(l.Host, out f)) l.Family = f;
             Lanes.Add(l);
             return l;
         }
@@ -460,10 +473,12 @@ namespace Trickster
                 _trick.Clear();
                 _kind.Clear();
                 _old.Clear();
+                _family.Clear();
             }
             _trick[lane.Host] = lane.Trick ?? "";
             _kind[lane.Host] = lane.Kind;
             _old[lane.Host] = lane.OldTrick ?? "";
+            _family[lane.Host] = lane.Family ?? "";
         }
 
         private void ForgetTrick(string host)
@@ -471,6 +486,7 @@ namespace Trickster
             _trick.Remove(host);
             _kind.Remove(host);
             _old.Remove(host);
+            _family.Remove(host);
         }
 
         /// <summary>Демо-данные для --preview: ровно как в макете, без живого движка.</summary>
@@ -497,6 +513,7 @@ namespace Trickster
             l.Ip = ip;
             l.OldTrick = oldTrick;
             l.Trick = trick;
+            l.Family = TrickShow.FamilyForTrick(trick);
             l.Kind = kind;
             l.Relay = relay;
             l.Waiting = waiting;
@@ -756,6 +773,9 @@ namespace Trickster
         private readonly DateTime _animOrigin = DateTime.UtcNow;
         private Bitmap _frame;
         private bool _previewMode;
+        private string _hoverHost = "";
+        private Point _mouseAt;
+        private bool _mouseInside;
 
         internal FlowView()
         {
@@ -773,6 +793,108 @@ namespace Trickster
 
         internal FlowBoard Board { get { return _board; } }
         internal FlowPowerButton Power { get { return _power; } }
+
+        /// <summary>Клик по строке потока: (хост, ключ семейства приёма) — открыть карточку в «Приёмах».</summary>
+        internal event Action<string, string> LaneActivated;
+
+        private int HoverIndex()
+        {
+            if (_hoverHost.Length == 0) return -1;
+            List<FlowLane> lanes = _board.Lanes;
+            for (int i = 0; i < lanes.Count; i++)
+                if (string.Equals(lanes[i].Host, _hoverHost, StringComparison.OrdinalIgnoreCase))
+                    return LaneClickable(i) ? i : -1;
+            return -1;
+        }
+
+        private static void LaneMetrics(int count, int region, out int laneH, out int gap)
+        {
+            laneH = 54;
+            if (count * laneH + (count + 1) * 2 > region) laneH = Math.Max(36, (region - (count + 1) * 2) / count);
+            gap = (region - count * laneH) / (count + 1);
+            if (gap < 2) gap = 2;
+        }
+
+        // Та же раскладка полос, что в PaintLanes, в логических пикселях 96 DPI.
+        private int LaneAt(int px, int py)
+        {
+            List<FlowLane> lanes = _board.Lanes;
+            int n = lanes.Count;
+            if (n == 0) return -1;
+            float u = DeviceDpi / 96f;
+            if (u < 1f) u = 1f;
+            int w = Width, h = Height;
+            if (u > 1.01f)
+            {
+                w = Math.Max(1, (int)Math.Round(w / u));
+                h = Math.Max(1, (int)Math.Round(h / u));
+                px = (int)(px / u);
+                py = (int)(py / u);
+            }
+            const int headerH = 56, dockH = 112;
+            int top = headerH + 4;
+            int bottom = h - dockH;
+            int region = bottom - top;
+            if (region <= 0) return -1;
+            int laneH, gap;
+            LaneMetrics(n, region, out laneH, out gap);
+            int y = top + gap;
+            for (int i = 0; i < n; i++)
+            {
+                if (px >= 0 && px < w && py >= y && py < Math.Min(y + laneH, bottom)) return i;
+                y += laneH + gap;
+            }
+            return -1;
+        }
+
+        private bool LaneClickable(int idx)
+        {
+            if (idx < 0 || idx >= _board.Lanes.Count) return false;
+            FlowLane lane = _board.Lanes[idx];
+            if (lane.Waiting) return false;
+            return lane.Family.Length > 0;
+        }
+
+        // Наведение пересчитывается по последней позиции курсора: полосы переставляются и исчезают
+        // между движениями мыши, а курсор-рука и подсказка должны следовать за строкой под курсором.
+        private void UpdateHover()
+        {
+            int idx = _mouseInside ? LaneAt(_mouseAt.X, _mouseAt.Y) : -1;
+            string host = LaneClickable(idx) ? _board.Lanes[idx].Host : "";
+            if (host == _hoverHost) return;
+            _hoverHost = host;
+            Cursor = host.Length > 0 ? Cursors.Hand : Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnMouseMove(MouseEventArgs e)
+        {
+            base.OnMouseMove(e);
+            _mouseAt = e.Location;
+            _mouseInside = true;
+            UpdateHover();
+        }
+
+        protected override void OnMouseLeave(EventArgs e)
+        {
+            base.OnMouseLeave(e);
+            _mouseInside = false;
+            if (_hoverHost.Length == 0) return;
+            _hoverHost = "";
+            Cursor = Cursors.Default;
+            Invalidate();
+        }
+
+        protected override void OnMouseClick(MouseEventArgs e)
+        {
+            base.OnMouseClick(e);
+            if (e.Button != MouseButtons.Left) return;
+            int idx = LaneAt(e.X, e.Y);
+            if (!LaneClickable(idx)) return;
+            FlowLane lane = _board.Lanes[idx];
+            Action<string, string> handler = LaneActivated;
+            if (handler != null) handler(lane.Host, lane.Family);
+        }
 
         private void PlacePower()
         {
@@ -883,6 +1005,7 @@ namespace Trickster
                 }
             }
             _board.Age(now);
+            UpdateHover();
             Invalidate();
         }
 
@@ -982,15 +1105,14 @@ namespace Trickster
                 return;
             }
             int region = bottom - top;
-            int laneH = 54;
-            if (n * laneH + (n + 1) * 2 > region) laneH = Math.Max(36, (region - (n + 1) * 2) / n);
-            int gap = (region - n * laneH) / (n + 1);
-            if (gap < 2) gap = 2;
+            int laneH, gap;
+            LaneMetrics(n, region, out laneH, out gap);
             int y = top + gap;
+            int hover = HoverIndex();
             for (int i = 0; i < n; i++)
             {
                 if (i > 0) DrawDashed(g, 22, w - 22, y - gap / 2);
-                PaintLane(g, w, lanes[i], y, laneH, now);
+                PaintLane(g, w, lanes[i], y, laneH, now, i == hover);
                 y += laneH + gap;
             }
         }
@@ -1005,11 +1127,16 @@ namespace Trickster
             }
         }
 
-        private void PaintLane(Graphics g, int w, FlowLane lane, int y, int h, DateTime now)
+        private void PaintLane(Graphics g, int w, FlowLane lane, int y, int h, DateTime now, bool hover)
         {
             bool hot = lane.Hot(now);
             bool idle = lane.Idle(now);
             float dimAmt = idle ? 0.45f : 0f;
+            if (hover)
+            {
+                Color hc = Theme.Accent;
+                using (SolidBrush hb = new SolidBrush(Color.FromArgb(16, hc.R, hc.G, hc.B))) g.FillRectangle(hb, 0, y, w, h);
+            }
             if (hot)
             {
                 Rectangle bgRect = new Rectangle(0, y, Math.Max(1, (int)(w * 0.62)), h);
@@ -1207,8 +1334,19 @@ namespace Trickster
             using (SolidBrush dot = new SolidBrush(Theme.Accent)) g.FillEllipse(dot, dx, rowY + 17 - 2.5f, 5f, 5f);
             string tk = _board.TickerText ?? "";
             if (tk.Length == 0) tk = "ожидание событий движка…";
+            Color tkColor = TickerColor;
+            int hov = HoverIndex();
+            if (hov >= 0)
+            {
+                string fam = _board.Lanes[hov].Family;
+                if (fam.Length > 0)
+                {
+                    tk = "Клик — открыть карточку «" + TrickShow.Find(fam).Title + "» в «Приёмах»";
+                    tkColor = Theme.Accent;
+                }
+            }
             int tx2 = dx + 12;
-            Txt(g, tk, FSmall, TickerColor, tx2, rowY, Math.Max(10, w - tx2 - 22), 34,
+            Txt(g, tk, FSmall, tkColor, tx2, rowY, Math.Max(10, w - tx2 - 22), 34,
                 TextFormatFlags.Left | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
         }
 
