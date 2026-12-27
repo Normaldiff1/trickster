@@ -56,13 +56,24 @@ namespace Trickster
         public new bool Enabled
         {
             get { return _enabled; }
-            set { _enabled = value; Cursor = value ? Cursors.Hand : Cursors.Default; Invalidate(); }
+            set
+            {
+                if (_enabled == value) return;
+                _enabled = value; Cursor = value ? Cursors.Hand : Cursors.Default; Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+            }
         }
 
         public bool On
         {
             get { return _on; }
-            set { if (_on == value) return; _on = value; Invalidate(); if (ValueChanged != null) ValueChanged(this, EventArgs.Empty); }
+            set
+            {
+                if (_on == value) return;
+                _on = value; Invalidate();
+                AccessibilityNotifyClients(AccessibleEvents.StateChange, -1);
+                if (ValueChanged != null) ValueChanged(this, EventArgs.Empty);
+            }
         }
 
         public ToggleSwitch()
@@ -82,6 +93,27 @@ namespace Trickster
         }
         protected override void OnGotFocus(EventArgs e) { base.OnGotFocus(e); Invalidate(); }
         protected override void OnLostFocus(EventArgs e) { base.OnLostFocus(e); Invalidate(); }
+
+        // Экранный диктор и UIA должны видеть реальное состояние тумблера, а не всегда «выключен».
+        protected override AccessibleObject CreateAccessibilityInstance() { return new ToggleAccessibleObject(this); }
+
+        private sealed class ToggleAccessibleObject : ControlAccessibleObject
+        {
+            private readonly ToggleSwitch _owner;
+            public ToggleAccessibleObject(ToggleSwitch owner) : base(owner) { _owner = owner; }
+            public override AccessibleStates State
+            {
+                get
+                {
+                    AccessibleStates st = base.State;
+                    if (_owner._on) st |= AccessibleStates.Checked;
+                    if (!_owner._enabled) st |= AccessibleStates.Unavailable;
+                    return st;
+                }
+            }
+            public override string DefaultAction { get { return "Переключить"; } }
+            public override void DoDefaultAction() { if (_owner._enabled) _owner.On = !_owner.On; }
+        }
 
         protected override void OnPaint(PaintEventArgs e)
         {

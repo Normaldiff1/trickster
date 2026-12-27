@@ -512,9 +512,11 @@ namespace Trickster
             TricksterEngine.RefreshNetKey();            // каждый тик: смена Wi-Fi не должна ждать отчёта (ревью M1)
             if (!TricksterEngine.Running)
             {
+                // «Поток» и виджеты должны честно показать остановку сразу, не ждя перезапуска
+                UpdateEngineActivity();
                 // Поток движка может умереть сам (ошибка WinDivert, закрытый хендл), и тогда
                 // пользователь остаётся вообще без обхода. Поднимаем один раз, дальше — страховка.
-                if (!_wantRunning) { _engineFailSeen = 0; _engineDeadTicks = 0; UpdateEngineActivity(); return; }
+                if (!_wantRunning) { _engineFailSeen = 0; _engineDeadTicks = 0; return; }
                 if (++_engineDeadTicks < 3) return;          // 3 тика по 4 с = 12 с на самовосстановление
                 _engineDeadTicks = 0;
                 if (!_autoRestart)

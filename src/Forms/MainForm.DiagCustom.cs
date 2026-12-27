@@ -171,6 +171,20 @@ namespace Trickster
                 if (HotspotSpeedText(0) != "" || HotspotSpeedText(1023) != "" || HotspotSpeedText(1024) != "1 КБ/с"
                     || HotspotSpeedText(1048576) != "1,0 МБ/с" || HotspotSpeedText(1572864) != "1,5 МБ/с")
                     return "feature-ui: FAIL hotspot speed text";
+                using (ToggleSwitch tgTest = new ToggleSwitch())
+                {
+                    if ((tgTest.AccessibilityObject.State & AccessibleStates.Checked) != 0) return "feature-ui: FAIL toggle accessible off";
+                    tgTest.On = true;
+                    if ((tgTest.AccessibilityObject.State & AccessibleStates.Checked) == 0 || tgTest.AccessibilityObject.DefaultAction.Length == 0)
+                        return "feature-ui: FAIL toggle accessible on";
+                    tgTest.AccessibilityObject.DoDefaultAction();
+                    if (tgTest.On) return "feature-ui: FAIL toggle accessible action";
+                    tgTest.On = true;
+                    tgTest.Enabled = false;
+                    if ((tgTest.AccessibilityObject.State & AccessibleStates.Unavailable) == 0) return "feature-ui: FAIL toggle accessible disabled";
+                    tgTest.AccessibilityObject.DoDefaultAction();
+                    if (!tgTest.On) return "feature-ui: FAIL toggle accessible action disabled";
+                }
                 // «Поток»: формат чисел, разбор строк движка и релея.
                 if (FlowFmt.Speed(0) != "" || FlowFmt.Speed(1023) != "" || FlowFmt.Speed(1024) != "1 КБ/с"
                     || FlowFmt.Speed(1048576) != "1,0 МБ/с" || FlowFmt.Speed(1572864) != "1,5 МБ/с" || FlowFmt.Speed(104857600) != "100,0 МБ/с")
