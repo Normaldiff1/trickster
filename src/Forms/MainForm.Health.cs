@@ -696,10 +696,12 @@ namespace Trickster
             _lblHealth = Ui.Label(card,"монитор не запускался",Theme.Head,Theme.Muted,350,68,320,28);
             _lblHealth.AutoEllipsis = true;
             _healthTip = new ToolTip();
-            _lblHealthHint = Ui.Label(card,"история задержек — в health-history.csv",Theme.Small,Theme.Dim,350,100,320,20);
-            AccentButton openDashboard = new AccentButton("Открыть «Поток»") { Location = new Point(350,130), Size = new Size(160,32) };
-            openDashboard.Click += delegate { ShowPage("home"); };
-            card.Controls.Add(openDashboard);
+            _lblHealthHint = Ui.Label(card,"история задержек — " + HistoryPath,Theme.Small,Theme.Dim,350,100,320,20);
+            _lblHealthHint.AutoEllipsis = true;
+            _healthTip.SetToolTip(_lblHealthHint, _lblHealthHint.Text);
+            AccentButton openFlow = new AccentButton("Открыть «Поток»") { Location = new Point(350,130), Size = new Size(160,32) };
+            openFlow.Click += delegate { ShowPage("home"); };
+            card.Controls.Add(openFlow);
             card.Layout += delegate
             {
                 int toggleX = Math.Max(240,card.ClientSize.Width/2-44);
@@ -707,7 +709,7 @@ namespace Trickster
                 _tgHealth.Left = toggleX;
                 l1.Width = Math.Max(100, toggleX - 16 - 12);
                 int right = card.ClientSize.Width/2+16;
-                _lblHealth.Left = right; openDashboard.Left = right; _lblHealthHint.Left = right;
+                _lblHealth.Left = right; openFlow.Left = right; _lblHealthHint.Left = right;
                 _lblHealth.Width = Math.Max(160,card.ClientSize.Width-right-16); _lblHealthHint.Width = _lblHealth.Width;
             };
             p.Layout += delegate { card.Width = Math.Max(320,p.ClientSize.Width-Pad*2); };
