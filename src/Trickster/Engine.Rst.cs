@@ -61,6 +61,48 @@ namespace Trickster
 
 		private static long _rstSuppressed;
 
+		// Голосовые потоки, чей SNI распознан по ClientHello (в т.ч. gateway.discord.gg, который не цель
+		// и в HandledHosts не попадает): ключ потока → хост и время записи. Нужны RstLoop, чтобы подавлять
+		// подброшенные RST на голосовом потоке, пока наблюдатель ответов видит данные сервера.
+		private sealed class VoiceFlowNote
+		{
+			public string Host;
+			public DateTime At;
+		}
+
+		private static readonly Dictionary<string, VoiceFlowNote> VoiceFlowHosts = new Dictionary<string, VoiceFlowNote>(StringComparer.Ordinal);
+
+		private static void NoteVoiceFlow(string key, string host)
+		{
+			lock (Sync)
+			{
+				VoiceFlowHosts[key] = new VoiceFlowNote { Host = host, At = DateTime.UtcNow };
+				if (VoiceFlowHosts.Count > 2048)
+				{
+					VoiceFlowHosts.Clear();
+				}
+			}
+		}
+
+		// Хост потока для RstLoop: обработанные потоки (HandledHosts), иначе голосовые без приёма (gateway.discord.gg).
+		internal static string RstFlowHost(string key)
+		{
+			lock (Sync)
+			{
+				string value;
+				if (HandledHosts.TryGetValue(key, out value))
+				{
+					return value;
+				}
+				VoiceFlowNote note;
+				if (VoiceFlowHosts.TryGetValue(key, out note))
+				{
+					return note.Host;
+				}
+				return null;
+			}
+		}
+
 		public static long DiagMatchedRst
 		{
 			get
@@ -217,6 +259,11 @@ namespace Trickster
 
 		internal static bool ShouldSuppressRst(bool enabled, bool calibrating, bool ourFlow, bool isTarget, bool trickFresh, int suppressedSoFar)
 		{
+			return ShouldSuppressRst(enabled, calibrating, ourFlow, isTarget, trickFresh, suppressedSoFar, RstSuppressLimit);
+		}
+
+		internal static bool ShouldSuppressRst(bool enabled, bool calibrating, bool ourFlow, bool isTarget, bool trickFresh, int suppressedSoFar, int limit)
+		{
 			if (!enabled || calibrating)
 			{
 				return false;
@@ -229,11 +276,24 @@ namespace Trickster
 			{
 				return false;
 			}
-			if (suppressedSoFar >= 3)
+			if (suppressedSoFar >= limit)
 			{
 				return false;
 			}
 			return true;
+		}
+
+		// Голосовой сокет Discord (*.discord.media, gateway.discord.gg) живёт долго, а RST от DPI
+		// прилетает и через минуты после приёма, и серией больше трёх. Пока наблюдатель ответов видит
+		// данные сервера, поток жив: считаем приём свежим и лимит на поток не применяем.
+		internal static bool RstFreshForVoice(bool voiceHost, bool trickFresh, bool serverDataFresh)
+		{
+			return trickFresh || (voiceHost && serverDataFresh);
+		}
+
+		internal static int RstSuppressLimitFor(bool voiceHost)
+		{
+			return voiceHost ? int.MaxValue : 3;
 		}
 
 		private static void RstLoop()
@@ -307,14 +367,7 @@ namespace Trickster
 							{
 								string text2 = ReverseFlowKey(array, (int)readLen);
 								flowKey = text2;
-								string value = null;
-								if (text2 != null)
-								{
-									lock (Sync)
-									{
-										HandledHosts.TryGetValue(text2, out value);
-									}
-								}
+								string value = (text2 != null) ? RstFlowHost(text2) : null;
 								if (value != null)
 								{
 									Interlocked.Increment(ref _diagMatchedRst);
@@ -388,11 +441,16 @@ namespace Trickster
 		private static bool TrySuppressRst(string key, string host)
 		{
 			bool flag;
+			bool trickFresh;
 			int value2;
+			bool flag2 = IsVoiceHost(host);
 			lock (Sync)
 			{
 				DateTime value;
-				flag = HandledAt.TryGetValue(key, out value) && (DateTime.UtcNow - value).TotalSeconds <= 30.0;
+				trickFresh = HandledAt.TryGetValue(key, out value) && (DateTime.UtcNow - value).TotalSeconds <= 30.0;
+				DateTime last;
+				bool serverDataFresh = RespLast.TryGetValue(key, out last) && (DateTime.UtcNow - last).TotalSeconds <= 120.0;
+				flag = RstFreshForVoice(flag2, trickFresh, serverDataFresh);
 				if (!RstSuppCount.TryGetValue(key, out value2))
 				{
 					value2 = 0;
@@ -402,9 +460,8 @@ namespace Trickster
 					RstSuppCount.Remove(key);
 				}
 			}
-			bool flag2 = IsVoiceHost(host);
 			bool flag3 = _rstTestMode != 0 && _rstDropMode && !Calibrating && (IsTarget(host) || flag2) && flag;
-			if (!flag3 && !ShouldSuppressRst(_rstDropMode, Calibrating, true, IsTarget(host) || flag2, flag, value2))
+			if (!flag3 && !ShouldSuppressRst(_rstDropMode, Calibrating, true, IsTarget(host) || flag2, flag, value2, RstSuppressLimitFor(flag2)))
 			{
 				string text;
 				if (_rstDropMode)
@@ -442,7 +499,20 @@ namespace Trickster
 			{
 				Interlocked.Increment(ref _rstTestHits);
 			}
-			LogFirst("rst:sup:" + host, flag3 ? " RST нашего потока к цели отброшен (идёт проверка)" : " RST нашего потока к цели отброшен (свежий приём, лимит не исчерпан)");
+			string supText;
+			if (flag3)
+			{
+				supText = " RST нашего потока к цели отброшен (идёт проверка)";
+			}
+			else if (flag2 && !trickFresh)
+			{
+				supText = " RST голосового потока отброшен (пока идут данные сервера, без лимита)";
+			}
+			else
+			{
+				supText = " RST нашего потока к цели отброшен (свежий приём, лимит не исчерпан)";
+			}
+			LogFirst("rst:sup:" + host, supText);
 			return true;
 		}
 

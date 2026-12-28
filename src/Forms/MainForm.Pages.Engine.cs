@@ -980,7 +980,41 @@ namespace Trickster
             string resp = ProbeExchange(host, trick, timeoutMs, hardDeadline, req, minBytes, minBytes + 16384, null);
             // порог считаем по телу после заголовков: иначе он проходил на одних заголовках,
             // когда TSPU уже душит поток (ревью Kimi 20.12.2026, MINOR)
-            return HttpStatus(resp) > 0 && HttpBody(resp).Length >= minBytes;
+            return ProbeTrickOk(resp, minBytes);
+        }
+
+        /// <summary>
+        /// Годится ли ответ обычной пробы: код есть, и либо тело не меньше порога, либо это 3xx-редирект
+        /// с Location. У youtube.com (и других редиректоров) тело ответа пустое (301 + Location), поэтому
+        /// порог по телу не подтверждал НИ ОДИН приём в фоновом обучении — «ни готовый приём, ни своя
+        /// стратегия не подошли». TLS-рукопожатие с проверкой сертификата уже доказывает, что поток жив.
+        /// </summary>
+        internal static bool ProbeTrickOk(string resp, int minBytes)
+        {
+            int code = HttpStatus(resp);
+            if (code <= 0) return false;
+            if (IsRedirectStatus(code) && HasLocationHeader(resp)) return true;
+            return HttpBody(resp).Length >= minBytes;
+        }
+
+        /// <summary>Настоящий редирект (304 — не редирект и Location не несёт).</summary>
+        private static bool IsRedirectStatus(int code)
+        {
+            return code == 301 || code == 302 || code == 303 || code == 307 || code == 308;
+        }
+
+        private static bool HasLocationHeader(string resp)
+        {
+            if (resp == null) return false;
+            int end = resp.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+            if (end <= 0) return false;
+            string head = resp.Substring(0, end);
+            int at = head.IndexOf("\r\nLocation:", StringComparison.OrdinalIgnoreCase);
+            if (at < 0) return false;
+            string value = head.Substring(at + 11);
+            int nl = value.IndexOf("\r\n", StringComparison.Ordinal);
+            if (nl >= 0) value = value.Substring(0, nl);
+            return value.Trim().Length > 0;
         }
 
         /// <summary>Шлюз Discord: WebSocket-рукопожатие (101) и первый кадр Hello — по нему видно, что поток живёт.</summary>
@@ -1105,6 +1139,9 @@ namespace Trickster
                                     if (bodyLen >= minBody && (bodyMarker == null ||
                                         Encoding.ASCII.GetString(ms.GetBuffer(), headerEnd + 4, bodyLen).IndexOf(bodyMarker, StringComparison.Ordinal) >= 0))
                                         break;
+                                    // редирект с Location: тело пустое, и сервер может не закрыть соединение — шапки уже достаточно
+                                    string head = Encoding.ASCII.GetString(ms.GetBuffer(), 0, headerEnd + 4);
+                                    if (IsRedirectStatus(HttpStatus(head)) && HasLocationHeader(head)) break;
                                 }
                             }
                             if (headerEnd >= 0)
@@ -1208,8 +1245,10 @@ namespace Trickster
                                 }
                                 ssl.Flush();
                             }
-                            catch (System.IO.IOException) { reset = bodyStarted; }
-                            catch (System.Net.Sockets.SocketException) { reset = bodyStarted; }
+                            // наш собственный таймаут сокета (или исчерпанный общий дедлайн) — не признак резки объёма:
+                            // одна временная просадка не должна навсегда исключать стратегию (ревью DeepSeek 28.12.2026)
+                            catch (System.IO.IOException ex) { reset = bodyStarted && !IsTimeoutException(ex) && !TuneDeadlinePassed(hardDeadline); }
+                            catch (System.Net.Sockets.SocketException ex) { reset = bodyStarted && ex.SocketErrorCode != System.Net.Sockets.SocketError.TimedOut && !TuneDeadlinePassed(hardDeadline); }
                             if (reset)
                             {
                                 verdict = -1;      // обрыв после начала отгрузки тела — признак резки объёма
@@ -1265,6 +1304,70 @@ namespace Trickster
             }
             catch { }
             return false;
+        }
+
+        /// <summary>Кандидаты автоподбора: фиксированный порядок; перед «не трогать» (2) — подтверждённые свои стратегии.</summary>
+        internal static int[] BuildAutoTuneCandidates(bool isDiscord, int[] own)
+        {
+            int[] order = isDiscord ? new int[] { 0, 4, 3, 1, 5, 6, 2 } : new int[] { 3, 0, 1, 4, 5, 6, 2 };
+            List<int> candidates = new List<int>(order.Length + (own == null ? 0 : own.Length));
+            for (int oi = 0; oi < order.Length; oi++)
+            {
+                if (order[oi] == 2 && own != null)
+                {
+                    for (int ci = 0; ci < own.Length; ci++) candidates.Add(own[ci]);
+                }
+                candidates.Add(order[oi]);
+            }
+            return candidates.ToArray();
+        }
+
+        /// <summary>Дедлайн истёк так же, как его видит ProbeExchange: с остатком меньше двух миллисекунд проба не состоится.</summary>
+        private static bool TuneDeadlinePassed(DateTime tuneDeadline)
+        {
+            return RemainingMs(tuneDeadline, 2) <= 1;
+        }
+
+        /// <summary>Исключение — таймаут сокета (свой SendTimeout или дедлайн), а не обрыв соединения.</summary>
+        private static bool IsTimeoutException(Exception ex)
+        {
+            for (int i = 0; ex != null && i < 8; i++, ex = ex.InnerException)
+            {
+                System.Net.Sockets.SocketException se = ex as System.Net.Sockets.SocketException;
+                if (se != null && se.SocketErrorCode == System.Net.Sockets.SocketError.TimedOut) return true;
+            }
+            return false;
+        }
+
+        /// <summary>Своя стратегия не подошла на хосте. В tried (отказы сети) пишем, только если она
+        /// подтверждена именно на этом хосте: провал на чужом хосте (стратегия discord.com на
+        /// www.youtube.com) ничего не говорит о её пригодности для своего хоста и не должен
+        /// вычёркивать её из кандидатов всей сети (живой лог 28.12.2026, 13:20–13:22: пять
+        /// подтверждённых своих, провалившихся на www.youtube.com, выпали из пула всех хостов).
+        /// Остановка движка, таймаут дедлайна и смена сети отказом не считаются (ревью DeepSeek 28.12.2026).
+        /// Возвращает true, если отказ состоялся (движок работал, дедлайн и сеть те же): вызывающий
+        /// помечает этим отказавший текущий приём хоста, чтобы не восстановить его в конце прохода.</summary>
+        private bool RememberOwnFail(string host, int trick, string netAtStart, DateTime tuneDeadline)
+        {
+            if (trick < 100 || !TricksterEngine.Running || TuneDeadlinePassed(tuneDeadline) || TricksterEngine.LocalNet != netAtStart) return false;
+            CustomStrategy failedOwn = CustomStrategies.Get(trick);
+            if (failedOwn == null) return false;
+            if (!CustomStrategies.ShouldRememberFail(failedOwn, host))
+            {
+                // проверенная на других хостах семьи: в сетевой tried не пишем (у своих хостов
+                // стратегия остаётся), но на этом хосте в этой сети больше не пробуем — иначе
+                // каждый проход автоподбора заново тратит на неё две пробы (NIT DeepSeek 28.12.2026)
+                if (CustomStrategies.NoteHostFailed(failedOwn.Signature, host, netAtStart))
+                {
+                    try { BeginInvoke((MethodInvoker)delegate { Append("Приём: " + host + " — " + TricksterEngine.TrickName(trick) + " не подошла на этом хосте (у своих хостов остаётся)", Theme.Dim); }); } catch { }
+                }
+                return true;
+            }
+            if (CustomStrategies.NoteFailed(failedOwn.Signature, netAtStart))
+            {
+                try { BeginInvoke((MethodInvoker)delegate { Append("Приём: " + host + " — " + TricksterEngine.TrickName(trick) + " не подошла, в этой сети больше не пробую", Theme.Dim); }); } catch { }
+            }
+            return true;
         }
 
         /// <summary>Автоподбор приёма для ключевых хостов (Discord: hfs → ALT6 → ALT12 → fake; прочие: ALT12 → hfs → fake), берём первый рабочий.</summary>
@@ -1344,18 +1447,31 @@ namespace Trickster
                     // вызовом не нужно — между вызовами он мог истечь, и тогда остался бы последний
                     // неудачный кандидат (ревью R3-M1)
                     if (current == 2) continue;
+                    // своя стратегия, уже помеченная как неподходящая в этой сети, не должна восстанавливаться
+                    // после неудачного перебора (ревью Kimi 28.12.2026)
+                    CustomStrategy currentOwn = current >= 100 ? CustomStrategies.Get(current) : null;
+                    // отказавшую в этой сети ИЛИ на этом хосте (семейная, NoteHostFailed) свою не
+                    // восстанавливаем в конце прохода и не проверяем «на доверии» (ревью DeepSeek 28.12.2026)
+                    bool currentFailed = !CustomStrategies.CurrentUsable(currentOwn, host);
                     // Discord-семейству не доверяем действующему приёму, кроме hostfakesplit (0): ALT6/ALT12
                     // (4/3) проходят рукопожатие, но TSPU душит поток после заголовков — на discord.com
                     // это ловит порог 16384, а на gateway/updates/cdn ответ не 2xx и ProbeUpload отвечает 0
                     // («неясно»), поэтому старый приём 4/3 остался бы навсегда. С 0 — доверяем как обычно.
                     bool isDiscord = host.IndexOf("discord", StringComparison.OrdinalIgnoreCase) >= 0;
+                    // хост доказал достижимость в этом проходе (прошёл рукопожатие действующий «на доверии» или
+                    // любой кандидат): только тогда отказ своей стратегии значим. Иначе хост может быть просто
+                    // недоступен (gateway/updates/cdn Discord), и подтверждённые стратегии списывались бы зазря
+                    // (ревью DeepSeek 28.12.2026, MINOR 1)
+                    bool anyHandshake = false;
+                    List<int> deferredOwnFail = new List<int>();
                     // держим приём только по двум успехам подряд — как и при смене:
                     // одиночная удачная проба закрепляла мёртвый приём до следующего цикла.
                     // Успех включает атрибуцию: проба передаёт движку свой локальный порт,
                     // и засчитывается только событие этого потока (ревью R4, High)
-                    if ((!isDiscord || current == 0) &&
+                    if (!currentFailed && (!isDiscord || current == 0) &&
                         ProbeHost(host, current, min, 6000, tuneDeadline) && ProbeHost(host, current, min, 6000, tuneDeadline))
                     {
+                        anyHandshake = true;
                         // приём держит рукопожатие; объём проверяем отдельно — приём, который душит
                         // отгрузку, не годится для демонстрации экрана (ошибка 2007 у Discord).
                         // У шлюза и апдейтера объём не проверить (ответ не 2xx) — там уже сама
@@ -1377,19 +1493,41 @@ namespace Trickster
                     // возможно, домен вообще не заблокирован, и наши вставки только мешают ему открыться.
                     // Прямого подтверждения (TLS без обхода проходит) у этого кандидата нет — его выбирают
                     // только две пробы подряд. Для прочих хостов: ALT12 → hostfakesplit → fake → ALT6 → ...
-                    int[] order = isDiscord ? new int[] { 0, 4, 3, 1, 5, 6, 2 } : new int[] { 3, 0, 1, 4, 5, 6, 2 };
-                    foreach (int trick in order)
+                    // Свои кандидаты — подтверждённые на этом хосте, затем семейные (тот же базовый домен,
+                    // ещё не подтверждённые здесь); отказ такой стратегии на чужом хосте запоминается
+                    // на хосте (NoteHostFailed), а в tried сети не пишется — её пул у своих хостов цел.
+                    int[] candidates = BuildAutoTuneCandidates(isDiscord, TricksterEngine.AutoTuneCustomIds(host));
+                    // активная своя стратегия может быть ещё не подтверждённой (например, выбрана вручную):
+                    // включаем её в общий цикл, чтобы отказ тоже запомнился; уже отказавшую не добавляем
+                    // (ревью DeepSeek 28.12.2026)
+                    if (currentOwn != null && CustomStrategies.CurrentUsable(currentOwn, host)
+                        && System.Array.IndexOf(candidates, current) < 0)
                     {
-                        // у Discord действующий приём 4/3 «на доверии» не проверялся — его тоже перебираем
-                        if (trick == current && (!isDiscord || current == 0)) continue;
-                        if (DateTime.UtcNow > tuneDeadline) break;
+                        List<int> withCurrent = new List<int>(candidates);
+                        withCurrent.Insert(withCurrent.Count - 1, current);   // перед «не трогать» (2)
+                        candidates = withCurrent.ToArray();
+                    }
+                    foreach (int trick in candidates)
+                    {
+                        // у Discord действующий приём 4/3 «на доверии» не проверялся — его тоже перебираем.
+                        // Свою стратегию в общем цикле не пропускаем: если проверка «на доверии» её не подтвердила,
+                        // она получает те же две пробы и отказ в этой сети (ревью Kimi 28.12.2026)
+                        if (trick == current && current < 100 && (!isDiscord || current == 0)) continue;
+                        if (TuneDeadlinePassed(tuneDeadline)) break;
                         if (TricksterEngine.LocalNet != netAtStart) return;
                         if (!TricksterEngine.SetHostTrick(host, trick, netAtStart)) return;   // сеть сменилась — пробу не записываем
                         System.Threading.Thread.Sleep(350);
                         // два успеха подряд: один удачный замер бывает случайным; каждая проба
                         // подтверждает, что движок применил приём именно в её потоке
-                        if (ProbeHost(host, trick, min, 7000, tuneDeadline) && ProbeHost(host, trick, min, 7000, tuneDeadline))
+                        bool hs1 = ProbeHost(host, trick, min, 7000, tuneDeadline);
+                        if (TuneDeadlinePassed(tuneDeadline) || TricksterEngine.LocalNet != netAtStart || !TricksterEngine.Running) break;
+                        // своей стратегии при первом провале даём второй шанс: отказ записываем только
+                        // после двух неудачных проб подряд (ревью DeepSeek 28.12.2026)
+                        bool hs2 = (hs1 || trick >= 100) && ProbeHost(host, trick, min, 7000, tuneDeadline);
+                        if (TuneDeadlinePassed(tuneDeadline) || TricksterEngine.LocalNet != netAtStart || !TricksterEngine.Running) break;
+                        if (hs1 && hs2)
                         {
+                            anyHandshake = true;
                             // рукопожатие держит — проверяем объём: приём, который душит отгрузку,
                             // для демонстрации экрана хуже, чем никакой (ошибка 2007 у Discord)
                             int vol = functional ? 1 : ProbeUpload(host, trick, 8000, tuneDeadline);
@@ -1404,9 +1542,27 @@ namespace Trickster
                             if (vol == -1)
                             {
                                 try { BeginInvoke((MethodInvoker)delegate { Append("Приём: " + host + " — " + TricksterEngine.TrickName(trick) + " держит рукопожатие, но режет объём", Theme.Warn); }); } catch { }
+                                // своя стратегия режет объём — в этой сети больше не пробуем
+                                if (RememberOwnFail(host, trick, netAtStart, tuneDeadline) && trick == current) currentFailed = true;
                             }
                         }
+                        else if (trick >= 100 && !hs1 && !hs2)
+                        {
+                            // своя стратегия не прошла рукопожатие дважды: запоминаем отказ в этой сети
+                            // (как фоновое обучение), иначе каждый проход заново тратит на неё дедлайн
+                            // и не доходит до «не трогать». Но только если хост в этом проходе доказал
+                            // достижимость: на мёртвом хосте отказ ничего не говорит о стратегии
+                            if (anyHandshake)
+                            {
+                                if (RememberOwnFail(host, trick, netAtStart, tuneDeadline) && trick == current) currentFailed = true;
+                            }
+                            else deferredOwnFail.Add(trick);
+                        }
                     }
+                    // хост оказался достижим (какой-то приём прошёл рукопожатие) — теперь отказы отложенных значимы
+                    if (anyHandshake)
+                        foreach (int ft in deferredOwnFail)
+                            if (RememberOwnFail(host, ft, netAtStart, tuneDeadline) && ft == current) currentFailed = true;
                     bool fallbackUsed = false;
                     if (winner < 0 && fallbackWinner >= 0)
                     {
@@ -1442,7 +1598,8 @@ namespace Trickster
                         // «не трогать» (2) не снимаем: запись временная и сама истекает
                         // (OffHoldMinutes), а снимать её здесь — значит каждый цикл заново
                         // подставлять хосту нерабочий приём. Прочие приёмы возвращаем как было.
-                        if (current != 2) TricksterEngine.SetHostTrick(host, current, netAtStart);
+                        // подтверждённо отказавшую свою стратегию не возвращаем как рабочую (ревью Kimi 28.12.2026)
+                        if (current != 2 && !currentFailed) TricksterEngine.SetHostTrick(host, current, netAtStart);
                         try { BeginInvoke((MethodInvoker)delegate { Append("Приём: " + host + " — ни один не подошёл", Theme.Warn); }); } catch { }
                     }
                 }
@@ -1497,12 +1654,16 @@ namespace Trickster
                     ShadowLearn.Reload();
                     DateTime deadline = DateTime.UtcNow.AddMinutes(2);
                     ShadowLearn.NoteRun(started);
-                    System.Func<string, int, bool> probe = delegate(string h2, int t2)
+                    // 1 — приём подтвердился, 0 — не подошёл, -1 — проба не состоялась
+                    // (таймаут, смена сети, исчерпан бюджет): это не провал приёма.
+                    System.Func<string, int, int> probe = delegate(string h2, int t2)
                     {
-                        if (DateTime.UtcNow > deadline) return false;
-                        if (TricksterEngine.LocalNet != netAtStart) return false;   // сеть сменилась — пробы не считаем (ревью Medium 1)
-                        if (!ShadowLearn.NoteProbe(DateTime.Now)) return false;
-                        return ProbeTrick(h2, t2, 1024, 5000, deadline);
+                        if (DateTime.UtcNow > deadline) return -1;
+                        if (TricksterEngine.LocalNet != netAtStart) return -1;   // сеть сменилась — пробы не считаем (ревью Medium 1)
+                        if (!ShadowLearn.NoteProbe(DateTime.Now)) return -1;
+                        if (ProbeTrick(h2, t2, 1024, 5000, deadline)) return 1;
+                        if (DateTime.UtcNow > deadline || TricksterEngine.LocalNet != netAtStart) return -1;
+                        return 0;
                     };
                     string[] targets = TricksterEngine.TargetList();
                     if (targets == null || targets.Length == 0) return;
@@ -1516,35 +1677,100 @@ namespace Trickster
                         if (!HasIpv4(host)) continue;
                         _shadowIndex = (start + n + 1) % targets.Length;
                         int current = TricksterEngine.GetHostTrick(host);
-                        int[] order = new int[] { 3, 0, 1, 4, 5, 6 };
+                        // расширенные приёмы 13..15 (есть и в обычном пути, и в склейке ClientHello) — только при «Все режимы»:
+                        // иначе движок в реальном трафике сводит их к fake (NormalizeTrick); 8..11, 12 и 16 кандидатами не берутся
+                        int[] order = TricksterEngine.AllModesEnabled
+                            ? new int[] { 3, 0, 1, 4, 5, 6, 13, 14, 15 }
+                            : new int[] { 3, 0, 1, 4, 5, 6 };
                         int found = -1;
+                        bool aborted = false;
                         foreach (int t in order)
                         {
                             if (t == current) continue;
-                            if (!probe(host, t)) continue;
-                            if (probe(host, t)) { found = t; break; }   // второй раз — не случайность
+                            int r1 = probe(host, t);
+                            if (r1 < 0) { aborted = true; break; }
+                            if (r1 == 0) continue;
+                            int r2 = probe(host, t);
+                            if (r2 < 0) { aborted = true; break; }
+                            if (r2 == 1) { found = t; break; }   // второй раз — не случайность
+                        }
+                        if (aborted) break;   // проба не состоялась — хост не считаем проверенным, проход окончен
+                        // Текущий приём в переборе пропущен (t == current). Если остальные не подошли,
+                        // проверяем его отдельно: хост может спокойно работать через hostfakesplit, и
+                        // тогда это не «ничего не подошло» — свежие формы получают честный отказ в tried,
+                        // а кандидат в запас записывается. «Без обхода» (2) не пробуем.
+                        int customId = -1;
+                        if (found < 0 && current != 2)
+                        {
+                            int rc1 = probe(host, current);
+                            int okCount = 0;
+                            if (rc1 < 0) aborted = true;
+                            else
+                            {
+                                if (rc1 == 1) okCount = 1;
+                                if (rc1 == 1)
+                                {
+                                    int rc2 = probe(host, current);
+                                    if (rc2 < 0) aborted = true;
+                                    else if (rc2 == 1) okCount = 2;
+                                }
+                            }
+                            // текущий приём после двух успешных проб подтверждается в реестре так же,
+                            // как в основном цикле своих стратегий (активная своя >= 100): иначе
+                            // неподтверждённая осталась бы Verified=false и выпала бы из пула
+                            if (!aborted && okCount == 2)
+                            {
+                                int status = TricksterEngine.ResolveCurrentProbe(current, host, netAtStart, netVer, out customId, out found);
+                                if (status == 1) return;
+                                if (status == 2) Append("Фон: сеть сменилась — результат по стратегии " + current + " не записываю", Theme.Warn);
+                                else if (status == 3) Append("Фон: стратегию " + current + " проверил, но сохранить не смог", Theme.Warn);
+                            }
+                            if (aborted) break;
                         }
                         string h = host;
                         int fnd = found;
-                        // готовые приёмы не подошли — пробуем свои: генератор перебирает позиции нарезки,
-                        // порядок, seqovl и fooling, которых в фиксированных приёмах нет
-                        int customId = -1;
-                        if (found < 0)
+                        // свои стратегии: генератор перебирает позиции нарезки, порядок, seqovl и fooling,
+                        // которых в фиксированных приёмах нет. Готовый приём работает — разведываем свежие
+                        // формы (проверенные пропускаем: они уже доказали себя, и первый же их успех
+                        // навсегда останавливал бы генератор). Ни один готовый не подошёл — сначала
+                        // подтверждённые свои (хост может открываться именно ими), затем свежие формы:
+                        // found < 0 не значит «хост мёртв», готовые приёмы могли просто не подойти.
+                        // Отказ свежей формы значим только на доказанно достижимом хосте: готовый приём
+                        // сработал или подтверждённая своя прошла пробу. На хосте, где ничего не сработало,
+                        // свежую форму убираем без отметки в tried (хост может быть недоступен), а отказ
+                        // подтверждённой не списываем (не проходит на рабочем хосте — её спишет автоподбор).
+                        if (TricksterEngine.LocalNet != netAtStart) return;   // сеть сменилась — не учим чужие
+                        bool hostProven = found >= 0;
+                        foreach (CustomStrategy gen in TricksterEngine.ShadowCandidates(found >= 0, 6))
                         {
-                            if (TricksterEngine.LocalNet != netAtStart) return;   // сеть сменилась — не учим чужие
-                            foreach (CustomStrategy gen in TricksterEngine.GenerateCustoms(6))
-                            {
                                 if (TricksterEngine.LocalNet != netAtStart) return;   // REV4: свои стратегии тоже только для этой сети
                                 bool preExisted = CustomStrategies.HasSignature(gen.Signature);   // REV7: различаем новую запись от ранее проверенной
+                                bool preVerified = preExisted && CustomStrategies.IsVerifiedSignature(gen.Signature);
                                 int id = CustomStrategies.Register(gen);
                                 if (id < 0) continue;
-                                if (probe(host, id) && probe(host, id))
+                                int r1 = probe(host, id);
+                                if (r1 < 0)
+                                {
+                                    if (!preExisted) CustomStrategies.DropUnverified(id);
+                                    aborted = true;
+                                    break;
+                                }
+                                int r2 = (r1 == 1) ? probe(host, id) : 0;
+                                if (r2 < 0)
+                                {
+                                    if (!preExisted) CustomStrategies.DropUnverified(id);
+                                    aborted = true;
+                                    break;
+                                }
+                                if (r1 == 1 && r2 == 1)
                                 {
                                     if (TricksterEngine.LocalNet != netAtStart) return;   // REV5: сеть сменилась между пробой и записью
                                     if (CustomStrategies.SetResult(id, host, true, netVer))      // M5: подтверждённая запись обязательна
                                     {
                                         customId = id;
-                                        break;
+                                        hostProven = true;   // своя подтвердилась — хост жив, отказы свежих дальше значимы
+                                        if (!preVerified) break;
+                                        continue;            // подтверждённая своя сработала — пробуем и свежие формы
                                     }
                                     if (!preExisted) CustomStrategies.DropUnverified(id);   // REV7/r10: запись не должна блокировать генератор
                                     Append(TricksterEngine.NetVersion != netVer
@@ -1552,15 +1778,32 @@ namespace Trickster
                                         : "Фон: стратегию " + id + " проверил, но сохранить не смог", Theme.Warn);
                                     continue;
                                 }
+                                if (preVerified)
+                                {
+                                    // подтверждённая не подошла на хосте, где не сработал ни один готовый приём, —
+                                    // оставляем её в кандидатах сети: такой хост часто просто недоступен
+                                    continue;
+                                }
                                 if (TricksterEngine.LocalNet != netAtStart) return;   // REV5: сеть сменилась — чужую стратегию не трогаем
+                                if (!hostProven)
+                                {
+                                    // хост без рабочего приёма: отказ свежей формы ничего не доказывает — убираем запись,
+                                    // но в tried не пишем, чтобы форма не сгорела на недоступном хосте
+                                    if (!preExisted) CustomStrategies.DropUnverified(id);
+                                    continue;
+                                }
                                 bool removed = CustomStrategies.SetResult(id, host, false, netVer);   // M5: сбой удаления не скрываем
                                 if (!removed && !preExisted) CustomStrategies.DropUnverified(id);      // REV7/r8: stale-запись не остаётся и не блокирует генератор
                                 if (!removed)
                                     Append(TricksterEngine.NetVersion != netVer
                                         ? "Фон: сеть сменилась — результат по стратегии " + id + " не записываю"
                                         : "Фон: стратегию " + id + " не подтвердил, но убрать из файла не смог", Theme.Warn);
-                            }
                         }
+                        // проход окончен — неподтверждённого кандидата не записываем; но подтверждённый готовый
+                        // приём на рабочем хосте записываем, даже если разведка упёрлась в дедлайн/бюджет
+                        // (ревью DeepSeek 28.12.2026, MINOR: иначе aborted терял уже найденный fnd)
+                        // (ревью Kimi 28.12.2026: подтверждённая своя уже найдена — её кандидата abort свежих форм не отменяет)
+                        if (aborted && ((found < 0 && customId < 0) || TricksterEngine.LocalNet != netAtStart)) break;
                         try
                         {
                             BeginInvoke((MethodInvoker)delegate
@@ -1568,7 +1811,11 @@ namespace Trickster
                                 int picked = customId >= 0 ? customId : fnd;
                                 if (picked >= 0)
                                 {
-                                    if (TricksterEngine.LocalNet == netAtStart && ShadowLearn.AddCandidate(h, picked, netAtStart))
+                                    bool sameNet = TricksterEngine.LocalNet == netAtStart;
+                                    // своя подтвердилась на рабочем хосте — готовый приём тоже запоминаем кандидатом
+                                    if (sameNet && customId >= 0 && fnd >= 0 && fnd != customId)
+                                        ShadowLearn.AddCandidate(h, fnd, netAtStart);
+                                    if (sameNet && ShadowLearn.AddCandidate(h, picked, netAtStart))
                                         Append("Фон: " + h + " открывается через " + TricksterEngine.TrickName(picked) +
                                                " — приём не меняю, кандидат в запас", Theme.Dim);
                                     else

@@ -510,6 +510,7 @@ namespace Trickster
             };
             _slRepeat.ValueChanged += delegate
             {
+                _repeatOverride = RepeatFromSlider(_slRepeat);
                 TricksterEngine.FakeRepeats = _repeatOverride > 0 ? _repeatOverride : 2;
                 SaveSettings();
             };
@@ -699,6 +700,15 @@ namespace Trickster
 
         private int _repeatOverride;
         private string _lastStrategy;
+
+        /// <summary>Значение ползунка «Повторы имитаций движка»: 0 — по умолчанию (2 повтора).</summary>
+        internal static int RepeatFromSlider(SliderBar slider)
+        {
+            int n = (int)Math.Round(slider.Value);
+            if (n < 0) n = 0;
+            if (n > 20) n = 20;
+            return n;
+        }
 
         private string BuildArgs(Strategy st)
         {

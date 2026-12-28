@@ -329,7 +329,70 @@ namespace Trickster
 					fakes16++;
 				}
 			}
+			_testSink = new List<TestSeg>();
+			bool f8 = SendSdMultiDisorderFromBuffer(flowBuf, array2, addr, num7, hdrNum);
+			List<TestSeg> sink8 = _testSink;
+			_testSink = new List<TestSeg>();
+			bool f9 = SendFakeDsModFromBuffer(flowBuf, array2, addr, num7, hdrNum);
+			List<TestSeg> sink9 = _testSink;
+			_testSink = new List<TestSeg>();
+			bool f10 = SendHfsModFromBuffer(flowBuf, array2, addr, num7, hdrNum);
+			List<TestSeg> sink10 = _testSink;
+			_testSink = new List<TestSeg>();
+			bool f11 = SendSplitPosFromBuffer(flowBuf, array2, addr, num7, hdrNum);
+			List<TestSeg> sink11 = _testSink;
 			_testSink = null;
+			int n8 = sink8.Count;
+			int n9 = sink9.Count;
+			int n10 = sink10.Count;
+			int n11 = sink11.Count;
+			bool fb811Ok = f8 && f9 && f10 && f11 && n8 >= 3 && n9 >= 6 && n10 >= 3 && n11 >= 4;
+			List<TestSeg>[] fb811 = new List<TestSeg>[] { sink8, sink9, sink10, sink11 };
+			for (int q = 0; fb811Ok && q < fb811.Length; q++)
+			{
+				bool[] fbCovered = new bool[flowBuf.Len];
+				int fbCount = 0;
+				foreach (TestSeg seg in fb811[q])
+				{
+					if (seg.TsBroken)
+					{
+						continue;
+					}
+					long fbAt = (long)seg.Seq - (long)flowBuf.BaseSeq;
+					if (fbAt < 0 || fbAt + seg.Payload.Length > flowBuf.Len || !SameSpan(seg.Payload, 0, flowBuf.Buf, (int)fbAt, seg.Payload.Length))
+					{
+						fb811Ok = false;
+						break;
+					}
+					for (int q2 = 0; q2 < seg.Payload.Length; q2++)
+					{
+						if (fbCovered[(int)fbAt + q2])
+						{
+							fb811Ok = false;
+							break;
+						}
+						fbCovered[(int)fbAt + q2] = true;
+						fbCount++;
+					}
+					if (!fb811Ok)
+					{
+						break;
+					}
+				}
+				if (fbCount != flowBuf.Len)
+				{
+					fb811Ok = false;
+				}
+			}
+			if (!fb811Ok)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL from-buffer 8-11: 8=" + f8 + "/" + n8 + ", 9=" + f9 + "/" + n9 + ", 10=" + f10 + "/" + n10 + ", 11=" + f11 + "/" + n11 + " (настоящие сегменты должны покрывать ClientHello без дыр и наложений)");
+			}
+			else
+			{
+				stringBuilder.AppendLine("ok   from-buffer 8-11: 8 — " + n8 + " сегм., 9 — " + n9 + ", 10 — " + n10 + ", 11 — " + n11 + "; настоящие сегменты покрывают ClientHello без дыр");
+			}
 			if (!f13 || fakes13 != FakeRepeats || !f14 || fakes14 != FakeRepeats || !fake14ok || !f15 || fakes15 != 8 || !fake15ok || !f16 || fakes16 != 2)
 			{
 				num++;
@@ -1123,6 +1186,395 @@ namespace Trickster
 				{
 				}
 			}
+			// Разведка своих стратегий на рабочем хосте: свежий список начинается с формы рабочего
+			// «fake+multisplit (seqovl)» (multi-шаблон, ovl 664, 6 подделок, breakTs), а подтверждённая
+			// стратегия в обычном списке идёт первой и пропускается в свежем.
+			string ownFreshDirPrev = CustomStrategies.DirOverride;
+			string ownFreshDir = Path.Combine(Path.GetTempPath(), "zo-cs-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+			try
+			{
+				Directory.CreateDirectory(ownFreshDir);
+				CustomStrategies.DirOverride = ownFreshDir;
+				CustomStrategies.Reload();
+				CustomStrategy[] freshFirst = GenerateFreshCustoms(1);
+				bool freshFirstOk = freshFirst.Length == 1 && freshFirst[0].Id == 0 && freshFirst[0].Signature == "1|6|664|1|0|1|0";
+				int freshId = freshFirstOk ? CustomStrategies.Register(freshFirst[0]) : -1;
+				bool freshMarked = freshId >= 100 && CustomStrategies.SetResult(freshId, "example.org", true);
+				CustomStrategy[] freshAgain = GenerateCustoms(1);
+				bool freshAgainOk = freshMarked && freshAgain.Length == 1 && freshAgain[0].Id == freshId;
+				CustomStrategy[] freshNext = GenerateFreshCustoms(1);
+				bool freshNextOk = freshAgainOk && freshNext.Length == 1 && freshNext[0].Id == 0 && freshNext[0].Signature != freshFirst[0].Signature;
+				// какие свои стратегии пробовать: готовый приём сработал — только свежие формы; не сработал —
+				// сначала подтверждённые свои, затем свежие (хост может быть жив, готовые приёмы не подошли)
+				CustomStrategy[] shadowWork = ShadowCandidates(true, 6);
+				bool shadowWorkOk = shadowWork.Length > 0;
+				foreach (CustomStrategy sc in shadowWork) if (sc.Id != 0 || sc.Verified) shadowWorkOk = false;
+				CustomStrategy[] shadowDead = ShadowCandidates(false, 6);
+				bool shadowDeadOk = shadowDead.Length >= 2 && shadowDead[0].Id == freshId && shadowDead[0].Verified && shadowDead[1].Id == 0 && !shadowDead[1].Verified;
+				// отказ свежей формы на хосте без рабочего приёма её не сжигает: запись убирается, форма снова в генераторе;
+				// а записанный отказ (SetResult false) форму из генератора исключает
+				CustomStrategy freshDrop = GenerateFreshCustoms(1)[0];
+				int freshDropId = CustomStrategies.Register(freshDrop);
+				bool freshDropped = CustomStrategies.DropUnverified(freshDropId);
+				CustomStrategy[] freshAfterDrop = GenerateFreshCustoms(1);
+				bool freshDropOk = freshDropId >= 100 && freshDropped && freshAfterDrop.Length == 1 && freshAfterDrop[0].Signature == freshDrop.Signature;
+				CustomStrategy freshBurn = GenerateFreshCustoms(1)[0];
+				int freshBurnId = CustomStrategies.Register(freshBurn);
+				bool freshBurned = CustomStrategies.SetResult(freshBurnId, "dead.example", false);
+				CustomStrategy[] freshAfterBurn = GenerateFreshCustoms(1);
+				bool freshBurnOk = freshBurnId >= 100 && freshBurned && !CustomStrategies.HasSignature(freshBurn.Signature) && freshAfterBurn.Length == 1 && freshAfterBurn[0].Signature != freshBurn.Signature;
+				// неподтверждённая запись с Id > 0 (осталась после остановки процесса или смены сети) не возвращается
+				// генератором ни в обычном списке, ни в свежем — и не может быть списана на хосте без рабочего приёма
+				CustomStrategy freshUnreg = GenerateFreshCustoms(1)[0];
+				int freshUnregId = CustomStrategies.Register(freshUnreg);
+				bool unregInPlain = false;
+				foreach (CustomStrategy u in GenerateCustoms(6)) if (u.Id == freshUnregId || u.Signature == freshUnreg.Signature) unregInPlain = true;
+				bool unregInFresh = false;
+				foreach (CustomStrategy u in GenerateFreshCustoms(6)) if (u.Id == freshUnregId || u.Signature == freshUnreg.Signature) unregInFresh = true;
+				bool freshUnregOk = freshUnregId >= 100 && freshUnregId != freshId && !unregInPlain && !unregInFresh;
+				if (!freshFirstOk || !freshMarked || !freshAgainOk || !freshNextOk || !shadowWorkOk || !shadowDeadOk || !freshDropOk || !freshBurnOk || !freshUnregOk)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL свои стратегии: разведка на рабочем хосте (" + freshFirstOk + ", " + freshMarked + ", " + freshAgainOk + ", " + freshNextOk + ", " + shadowWorkOk + ", " + shadowDeadOk + ", " + freshDropOk + ", " + freshBurnOk + ", " + freshUnregOk + ")");
+				}
+				else
+				{
+					stringBuilder.AppendLine("ok   свои стратегии: на рабочем хосте генератор пробует свежую форму fake+multisplit (seqovl), подтверждённая первой в обычном списке и пропущена в свежем; на хосте без готового приёма — подтверждённые, затем свежие; отказ без рабочего приёма не сжигает форму");
+				}
+			}
+			finally
+			{
+				CustomStrategies.DirOverride = ownFreshDirPrev;
+				CustomStrategies.Reload();   // ревью DeepSeek 28.12.2026, NIT: не оставлять в Map удалённый freshId
+				try
+				{
+					Directory.Delete(ownFreshDir, true);
+				}
+				catch
+				{
+				}
+			}
+			// Автоподбор: подтверждённые свои стратегии попадают в список кандидатов (VerifiedCustomIds),
+			// неподтверждённые и отмеченные неподходящими в этой сети — нет.
+			string ownAutoDirPrev = CustomStrategies.DirOverride;
+			string ownAutoDir = Path.Combine(Path.GetTempPath(), "zo-cs-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+			try
+			{
+				Directory.CreateDirectory(ownAutoDir);
+				CustomStrategies.DirOverride = ownAutoDir;
+				CustomStrategies.Reload();
+				CustomStrategy ownAutoA = new CustomStrategy();
+				ownAutoA.Cuts = "1";
+				ownAutoA.Fakes = 1;
+				ownAutoA.Fool = 1;
+				int ownAutoIdA = CustomStrategies.Register(ownAutoA);
+				CustomStrategy ownAutoB = new CustomStrategy();
+				ownAutoB.Cuts = "mid";
+				ownAutoB.Fakes = 1;
+				ownAutoB.Fool = 1;
+				int ownAutoIdB = CustomStrategies.Register(ownAutoB);
+				bool ownAutoEmpty = ownAutoIdA >= 100 && ownAutoIdB >= 100 && VerifiedCustomIds().Length == 0;
+				bool ownAutoMarked = ownAutoIdA >= 100 && CustomStrategies.SetResult(ownAutoIdA, "example.org", true);
+				int[] ownAutoList = VerifiedCustomIds();
+				bool ownAutoHas = ownAutoMarked && ownAutoList.Length == 1 && ownAutoList[0] == ownAutoIdA;
+				// VerifiedIdsForHost — свои, подтверждённые на этом хосте: чужая стратегия
+				// (подтверждённая на другом хосте) в них не попадает и отказом в сети не помечается
+				int[] ownHostA = CustomStrategies.VerifiedIdsForHost("example.org");
+				bool ownHostOnly = ownAutoMarked && ownHostA.Length == 1 && ownHostA[0] == ownAutoIdA
+					&& CustomStrategies.VerifiedIdsForHost("EXAMPLE.ORG").Length == 1
+					&& CustomStrategies.VerifiedIdsForHost("www.example.org").Length == 0
+					&& CustomStrategies.ConfirmedForHost(CustomStrategies.Get(ownAutoIdA), "example.org")
+					&& !CustomStrategies.ConfirmedForHost(CustomStrategies.Get(ownAutoIdA), "www.example.org");
+				bool ownAutoOther = ownAutoIdB >= 100 && CustomStrategies.SetResult(ownAutoIdB, "other.example", true);
+				int[] ownHostAfterB = CustomStrategies.VerifiedIdsForHost("example.org");
+				int[] ownOtherB = CustomStrategies.VerifiedIdsForHost("other.example");
+				bool ownHostSplit = ownAutoOther && ownHostAfterB.Length == 1 && ownHostAfterB[0] == ownAutoIdA
+					&& ownOtherB.Length == 1 && ownOtherB[0] == ownAutoIdB;
+				// ShouldRememberFail: проверенная на этом хосте — в tried пишем; проверенная на
+				// другом хосте — нет; непроверенная/без списка хостов (старая запись) — пишем; null — нет
+				CustomStrategy ownAutoC = new CustomStrategy();
+				ownAutoC.Cuts = "1,3";
+				ownAutoC.Fakes = 1;
+				ownAutoC.Fool = 1;
+				int ownAutoIdC = CustomStrategies.Register(ownAutoC);
+				bool ownRemember = CustomStrategies.ShouldRememberFail(CustomStrategies.Get(ownAutoIdA), "example.org")
+					&& !CustomStrategies.ShouldRememberFail(CustomStrategies.Get(ownAutoIdA), "www.example.org")
+					&& ownAutoIdC >= 100 && CustomStrategies.ShouldRememberFail(CustomStrategies.Get(ownAutoIdC), "example.org")
+					&& !CustomStrategies.ShouldRememberFail(null, "example.org");
+				// кандидаты автоподбора: подтверждённая на example.org (A) попадает в кандидаты
+				// www.example.org как семейная, хотя точного подтверждения на поддомене нет
+				int[] ownAutoSub = CustomStrategies.AutoTuneCustomIds("www.example.org");
+				bool ownAutoSubHas = ownAutoSub.Length == 1 && ownAutoSub[0] == ownAutoIdA;
+				// B подтверждена на www.example.org: точный кандидат B идёт первым, затем семейная A
+				bool ownAutoBwww = ownAutoOther && CustomStrategies.SetResult(ownAutoIdB, "www.example.org", true);
+				int[] ownAutoWww = CustomStrategies.AutoTuneCustomIds("www.example.org");
+				bool ownAutoExactFirst = ownAutoBwww && ownAutoWww.Length == 2 && ownAutoWww[0] == ownAutoIdB && ownAutoWww[1] == ownAutoIdA;
+				// отказ семейной стратегии на этом хосте (NoteHostFailed): в кандидатах этого хоста
+				// её больше нет, у своих хостов и в семейном запасе Failover она остаётся
+				string ownHostNet = TricksterEngine.LocalNet ?? "";
+				bool ownHostFailedNote = CustomStrategies.NoteHostFailed(ownAutoA.Signature, "www.example.org", ownHostNet)
+					&& !CustomStrategies.NoteHostFailed(ownAutoA.Signature, "www.example.org", ownHostNet);
+				int[] ownAutoWwwAfter = CustomStrategies.AutoTuneCustomIds("www.example.org");
+				int[] ownAutoSubAfter = CustomStrategies.AutoTuneCustomIds("sub.example.org");
+				int[] ownAutoExactAfter = CustomStrategies.AutoTuneCustomIds("example.org");
+				bool ownHostFailedIs = ownHostFailedNote
+					&& CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "www.example.org")
+					&& !CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "sub.example.org")
+					&& !CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "example.org");
+				bool ownHostFailedFilter = ownHostFailedNote && ownHostFailedIs
+					&& ownAutoWwwAfter.Length == 1 && ownAutoWwwAfter[0] == ownAutoIdB
+					&& ownAutoSubAfter.Length == 2 && ownAutoSubAfter[0] == ownAutoIdA && ownAutoSubAfter[1] == ownAutoIdB
+					&& ownAutoExactAfter.Length == 2 && ownAutoExactAfter[0] == ownAutoIdA && ownAutoExactAfter[1] == ownAutoIdB;
+				bool ownHostFailedFamily = ownHostFailedNote
+					&& System.Array.IndexOf(CustomStrategies.VerifiedFamilyIds("www.example.org"), ownAutoIdA) >= 0;
+				// CurrentUsable: встроенный приём (null) годится всегда; своя — если не отказала ни в сети,
+				// ни на этом хосте (ревью DeepSeek 28.12.2026)
+				bool ownCurrentUsableHost = CustomStrategies.CurrentUsable(null, "www.example.org")
+					&& !CustomStrategies.CurrentUsable(CustomStrategies.Get(ownAutoIdA), "www.example.org")
+					&& CustomStrategies.CurrentUsable(CustomStrategies.Get(ownAutoIdA), "sub.example.org");
+				// Reload очищает отметки хоста; отметка для другой сети текущую сеть не задевает
+				CustomStrategies.Reload();
+				bool ownHostFailedReload = !CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "www.example.org")
+					&& CustomStrategies.AutoTuneCustomIds("www.example.org").Length == 2;
+				CustomStrategies.NoteHostFailed(ownAutoA.Signature, "www.example.org", ownHostNet + "-other");
+				bool ownHostFailedOtherNet = !CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "www.example.org")
+					&& CustomStrategies.AutoTuneCustomIds("www.example.org").Length == 2;
+				bool ownAutoFailed = ownAutoMarked && CustomStrategies.NoteFailed(ownAutoA.Signature)
+					&& VerifiedCustomIds().Length == 1 && VerifiedCustomIds()[0] == ownAutoIdB
+					&& CustomStrategies.VerifiedIdsForHost("example.org").Length == 0
+					&& CustomStrategies.VerifiedIdsForHost("other.example").Length == 1;
+				bool ownCurrentUsableNet = !CustomStrategies.CurrentUsable(CustomStrategies.Get(ownAutoIdA), "sub.example.org")
+					&& !CustomStrategies.CurrentUsable(CustomStrategies.Get(ownAutoIdA), "example.org");
+				if (!ownAutoEmpty)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL автоподбор: неподтверждённая своя стратегия попала в кандидаты");
+				}
+				else if (!ownAutoHas)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL автоподбор: подтверждённая своя стратегия не попала в кандидаты");
+				}
+				else if (!ownHostOnly || !ownHostSplit)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL автоподбор: кандидаты хоста не отделены от стратегий других хостов");
+				}
+				else if (!ownRemember || !ownAutoSubHas || !ownAutoExactFirst)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL автоподбор: отказ чужой/непроверенной своей или семейный кандидат в автоподборе считаются неверно");
+				}
+				else if (!ownHostFailedFilter || !ownHostFailedFamily || !ownHostFailedReload || !ownHostFailedOtherNet)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL автоподбор: отказ семейной своей на хосте не исключает её из кандидатов хоста или задевает чужие хосты");
+				}
+				else if (!ownCurrentUsableHost || !ownCurrentUsableNet)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL автоподбор: CurrentUsable считает отказ в сети или на хосте неверно");
+				}
+				else if (!ownAutoFailed)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL автоподбор: своя стратегия, не подошедшая в сети, осталась в кандидатах");
+				}
+				else
+				{
+					stringBuilder.AppendLine("ok   автоподбор: свои в кандидатах (сначала подтверждённые на хосте, затем семейные), отказы в сети исключены, отказ чужого хоста не запоминается");
+				}
+			}
+			finally
+			{
+				CustomStrategies.DirOverride = ownAutoDirPrev;
+				CustomStrategies.Reload();
+				try
+				{
+					Directory.Delete(ownAutoDir, true);
+				}
+				catch
+				{
+				}
+			}
+			// Свои стратегии: новые параметры подделки (ts_up, TTL, MD5, badsum, ack_drop, сдвиг seq),
+			// шаблон без перекрытия, разрез mid-N и память неподходящих подписей в этой сети.
+			_testSink = new List<TestSeg>();
+			byte[] ownOrig = (byte[])array2.Clone();
+			EmitOpts ownOptsA = new EmitOpts();
+			ownOptsA.TsUp = true;
+			ownOptsA.Ttl = 7;
+			ownOptsA.Md5 = true;
+			ownOptsA.AckDrop = 66000;
+			ownOptsA.BadSeqDelta = -10000;
+			ownOptsA.Manual = true;
+			byte[] ownPay = new byte[] { 1, 2, 3, 4 };
+			bool ownOkA = EmitRaw(array2, num7, num7 + num8, ownPay, 1000u, addr, ownOptsA);
+			EmitOpts ownOptsB = new EmitOpts();
+			ownOptsB.BreakTs = true;
+			ownOptsB.BadSum = true;
+			ownOptsB.Manual = true;
+			bool ownOkB = EmitRaw(array2, num7, num7 + num8, ownPay, 1000u, addr, ownOptsB);
+			List<TestSeg> ownSink = _testSink;
+			_testSink = null;
+			bool ownSegA = false;
+			bool ownSegB = false;
+			bool ownAckOk = false;
+			uint ownAck = 0u;
+			if (ownOkA && ownOkB && ownSink != null && ownSink.Count == 2)
+			{
+				ownSegA = ownSink[0].TsBroken && ownSink[0].TsVal == uint.MaxValue && ownSink[0].Ttl == 7 && ownSink[0].Md5 && !ownSink[0].BadSum && ownSink[0].TcpSumOk && ownSink[0].Seq == unchecked((uint)(1000 + (-10000)));
+				ownSegB = ownSink[1].TsBroken && ownSink[1].Ttl == array2[8] && !ownSink[1].Md5 && ownSink[1].BadSum && !ownSink[1].TcpSumOk && ownSink[1].IpSumOk;
+				ownAck = (uint)((ownSink[0].Raw[num7 + 8] << 24) | (ownSink[0].Raw[num7 + 9] << 16) | (ownSink[0].Raw[num7 + 10] << 8) | ownSink[0].Raw[num7 + 11]);
+				ownAckOk = ownAck == unchecked((uint)(0 - 66000));
+			}
+			_testSink = new List<TestSeg>();
+			Flow ownFlow = new Flow();
+			ownFlow.Buf = array;
+			ownFlow.Len = array.Length;
+			ownFlow.BaseSeq = 1u;
+			ownFlow.Mss = 1400;
+			CustomStrategy ownSpec = new CustomStrategy();
+			ownSpec.Cuts = "1,mid-4";
+			ownSpec.Fakes = 1;
+			ownSpec.Ovl = 0;
+			ownSpec.Pat = 2;
+			ownSpec.Reverse = false;
+			ownSpec.Fool = 8 | 4;
+			ownSpec.Ttl = 5;
+			bool ownOkC = SendCustomFromBuffer(ownFlow, array2, addr, num7, num7 + num8, ownSpec);
+			List<TestSeg> ownSinkC = _testSink;
+			_testSink = null;
+			bool ownSegC = ownOkC && ownSinkC != null && ownSinkC.Count >= 3;
+			if (ownSegC)
+			{
+				TestSeg ownFake = ownSinkC[0];
+				byte[] ownPat = ((_googlePattern != null && _googlePattern.Length > 0) ? _googlePattern : null);
+				ownSegC = ownFake.TsBroken && ownFake.TsVal == uint.MaxValue && ownFake.Ttl == 5 && ownFake.BadSum && !ownFake.TcpSumOk && ownFake.IpSumOk && ownPat != null && ownFake.Payload.Length == Math.Min(ownPat.Length, 664) && SameSpan(ownFake.Payload, 0, ownPat, 0, ownFake.Payload.Length);
+				int ownReal = 0;
+				for (int ownI = 1; ownI < ownSinkC.Count; ownI++)
+				{
+					TestSeg ownPart = ownSinkC[ownI];
+					if (ownPart.TsBroken) ownSegC = false;
+					ownReal += ownPart.Payload.Length;
+					if (ownPart.Seq < 1u || (int)(ownPart.Seq - 1u) + ownPart.Payload.Length > array.Length) ownSegC = false;
+				}
+				ownSegC = ownSegC && ownReal == array.Length;
+			}
+			// Подделка без смены TS (только TTL) — всё равно подделка: не считается настоящим payload.
+			// Запрошенный Fool&16 MD5 вставляется и при выключенной глобальной настройке; если MD5 не
+			// влезает (TCP-заголовок 44 б) — своя стратегия отклоняется, а не шлётся без MD5.
+			bool md5PrevOwn = Md5SigFoolingSetting;
+			Md5SigFoolingSetting = false;
+			long ownEmitBefore = _emitCount;
+			long ownPayloadBefore = _payloadEmits;
+			_testSink = new List<TestSeg>();
+			CustomStrategy ownTtl = new CustomStrategy();
+			ownTtl.Cuts = "1";
+			ownTtl.Fakes = 1;
+			ownTtl.Fool = 0;
+			ownTtl.Ttl = 15;
+			bool ownOkD = SendCustomFromBuffer(ownFlow, array2, addr, num7, num7 + num8, ownTtl);
+			List<TestSeg> ownSinkD = _testSink;
+			long ownEmitD = _emitCount - ownEmitBefore;
+			long ownPayloadD = _payloadEmits - ownPayloadBefore;
+			_testSink = new List<TestSeg>();
+			CustomStrategy ownMd5Spec = new CustomStrategy();
+			ownMd5Spec.Cuts = "1";
+			ownMd5Spec.Fakes = 1;
+			ownMd5Spec.Fool = 16;
+			bool ownOkE = SendCustomFromBuffer(ownFlow, array2, addr, num7, num7 + num8, ownMd5Spec);
+			List<TestSeg> ownSinkE = _testSink;
+			_testSink = new List<TestSeg>();
+			byte[] ownBadHdr = new byte[num7 + 44 + 16];
+			Buffer.BlockCopy(array2, 0, ownBadHdr, 0, num7 + 20);
+			ownBadHdr[num7 + 12] = (byte)(0xB0 | (ownBadHdr[num7 + 12] & 0xF));
+			bool ownOkF = SendCustomFromBuffer(ownFlow, ownBadHdr, addr, num7, num7 + 44, ownMd5Spec);
+			int ownSinkF = (_testSink != null) ? _testSink.Count : 0;
+			_testSink = null;
+			Md5SigFoolingSetting = md5PrevOwn;
+			bool ownTtlFakeOk = ownOkD && ownSinkD != null && ownSinkD.Count >= 2 && ownSinkD[0].Ttl == 15 && !ownSinkD[0].TsBroken && ownEmitD == ownSinkD.Count && ownPayloadD == ownSinkD.Count - 1;
+			bool ownMd5Ok = ownOkE && ownSinkE != null && ownSinkE.Count >= 2 && ownSinkE[0].Md5 && !ownOkF && ownSinkF == 0;
+			string ownDirPrev = CustomStrategies.DirOverride;
+			string ownDir = Path.Combine(Path.GetTempPath(), "zo-cs-own-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+			bool ownGenHas = false;
+			bool ownNoted = false;
+			bool ownGenSkip = false;
+			bool ownReload = false;
+			bool ownGenSkip2 = false;
+			bool ownParseNew = false;
+			bool ownParseBad = false;
+			try
+			{
+				Directory.CreateDirectory(ownDir);
+				CustomStrategies.DirOverride = ownDir;
+				CustomStrategies.Reload();
+				CustomStrategy ownG = new CustomStrategy();
+				ownG.Cuts = "1";
+				ownG.Fakes = 2;
+				ownG.Ovl = 681;
+				ownG.Pat = 2;
+				ownG.Reverse = true;
+				ownG.Fool = 1;
+				string ownSig = ownG.Signature;
+				// профиль ownG идёт в генераторе после формы «fake+multisplit (seqovl)» — берём с запасом
+				foreach (CustomStrategy ownX in CustomStrategies.Generate(40))
+					if (ownX.Signature == ownSig) ownGenHas = true;
+				ownNoted = CustomStrategies.NoteFailed(ownSig) && CustomStrategies.IsFailed(ownSig);
+				ownGenSkip = true;
+				foreach (CustomStrategy ownX in CustomStrategies.Generate(40))
+					if (ownX.Signature == ownSig) ownGenSkip = false;
+				CustomStrategies.Reload();
+				ownReload = CustomStrategies.IsFailed(ownSig);
+				ownGenSkip2 = true;
+				foreach (CustomStrategy ownX in CustomStrategies.Generate(40))
+					if (ownX.Signature == ownSig) ownGenSkip2 = false;
+				CustomStrategy ownP;
+				ownParseNew = CustomStrategy.TryParse("150|1,mid-4|2|681|2|0|17|8|x|2026-12-28|1", out ownP) && ownP.Id == 150 && ownP.Cuts == "1,mid-4" && ownP.Ttl == 8 && ownP.Fool == 17 && ownP.Ovl == 681 && !ownP.Reverse && ownP.Verified && ownP.Host == "x";
+				ownParseBad = !CustomStrategy.TryParse("150|1,mid|2|0|2|0|0|8", out ownP) && !CustomStrategy.TryParse("150|1,mid|1|0|0|0|0|0", out ownP) && !CustomStrategy.TryParse("150|1,mid|1|0|0|0|9|0", out ownP) && !CustomStrategy.TryParse("150|1,mid|1|0|0|0|1|300|h|2026-12-28|0", out ownP);
+			}
+			finally
+			{
+				CustomStrategies.DirOverride = ownDirPrev;
+				try
+				{
+					Directory.Delete(ownDir, true);
+				}
+				catch
+				{
+				}
+			}
+			if (!ownSegA || !ownSegB || !ownAckOk)
+			{
+				num++;
+				string ownDbg = (ownSink != null && ownSink.Count == 2) ? (" tsval=" + ownSink[0].TsVal.ToString("X") + " ttl=" + ownSink[0].Ttl + " md5=" + ownSink[0].Md5 + " seq=" + ownSink[0].Seq + " ack=" + ownAck.ToString("X") + " hdr=" + ownSink[0].TcpHeaderLen + " len=" + ownSink[0].Raw.Length + " bad=" + ownSink[0].BadSum + " tcpok=" + ownSink[0].TcpSumOk + " ipok=" + ownSink[0].IpSumOk + " broken=" + ownSink[0].TsBroken) : "";
+				stringBuilder.AppendLine("FAIL своя-опции: ts_up/ttl/md5/ack_drop/badsum не применились (" + ownOkA + "/" + ownOkB + ", ts_up=" + ownSegA + ", badsum=" + ownSegB + ", ack=" + ownAckOk + ownDbg + ")");
+			}
+			else if (!ownSegC)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL своя-опции: mid-4/шаблон без ovl не собрались (" + ownOkC + ")");
+			}
+			else if (!ownTtlFakeOk || !ownMd5Ok)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL своя-опции: TTL-подделка/учёт payload или MD5 (ttl=" + ownTtlFakeOk + ", md5=" + ownMd5Ok + ", segD=" + ((ownSinkD != null) ? ownSinkD.Count : -1) + ", emitD=" + ownEmitD + ", payloadD=" + ownPayloadD + ", okE=" + ownOkE + ", okF=" + ownOkF + ")");
+			}
+			else if (!ownGenHas || !ownNoted || !ownGenSkip || !ownReload || !ownGenSkip2)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL своя-опции: память отказов (gen=" + ownGenHas + ", noted=" + ownNoted + ", skip=" + ownGenSkip + ", reload=" + ownReload + "/" + ownGenSkip2 + ")");
+			}
+			else if (!ownParseNew || !ownParseBad)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL своя-опции: разбор новых полей (" + ownParseNew + "/" + ownParseBad + ")");
+			}
+			else
+			{
+				stringBuilder.AppendLine("ok   своя-опции: ts_up/ttl/md5/ack_drop/badsum, mid-4 с шаблоном, учёт TTL-подделки, MD5 при выключенной настройке, память отказов, разбор ttl/fool");
+			}
+			Buffer.BlockCopy(ownOrig, 0, array2, 0, array2.Length);
 			_testSink = new List<TestSeg>();
 			bool flag21 = SendFakeDSplit(array2, (uint)array2.Length, addr, num7, num8);
 			List<TestSeg> testSink9 = _testSink;
@@ -2075,6 +2527,57 @@ namespace Trickster
 			{
 				stringBuilder.AppendLine("ok   rst: подавляем только RST своего потока к нашей цели в окне после приёма, с лимитом на поток");
 			}
+			if (!RstFreshForVoice(false, true, false) || RstFreshForVoice(false, false, true) || !RstFreshForVoice(true, false, true) || RstFreshForVoice(true, false, false) || RstSuppressLimitFor(false) != 3 || RstSuppressLimitFor(true) != int.MaxValue || !ShouldSuppressRst(true, false, true, true, true, 500, RstSuppressLimitFor(true)) || ShouldSuppressRst(true, false, true, true, true, 500, RstSuppressLimitFor(false)))
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL rst: голосовому потоку — подавление RST, пока сервер шлёт данные, без лимита 3");
+			}
+			else
+			{
+				stringBuilder.AppendLine("ok   rst: голосовой поток (*.discord.media, gateway.discord.gg) держит RST-подавление, пока идут данные сервера, без лимита 3");
+			}
+			// Голосовой поток без приёма (gateway.discord.gg): SNI запоминается отдельно от HandledHosts,
+			// RST подавляется, пока сервер шлёт данные, и проходит в стек, если данных сервера нет.
+			string vfKey = "10.0.0.2:55555:162.159.130.234:443";
+			lock (Sync)
+			{
+				HandledHosts.Remove(vfKey);
+				HandledAt.Remove(vfKey);
+				RespLast.Remove(vfKey);
+				RstSuppCount.Remove(vfKey);
+				VoiceFlowHosts.Remove(vfKey);
+			}
+			NoteVoiceFlow(vfKey, "gateway.discord.gg");
+			string vfHost = RstFlowHost(vfKey);
+			bool vfUnhandled;
+			lock (Sync)
+			{
+				vfUnhandled = !HandledHosts.ContainsKey(vfKey) && !HandledAt.ContainsKey(vfKey);
+			}
+			bool vfPrevDrop = _rstDropMode;
+			_rstDropMode = true;
+			bool vfNoData = TrySuppressRst(vfKey, vfHost);
+			lock (Sync)
+			{
+				RespLast[vfKey] = DateTime.UtcNow;
+			}
+			bool vfFresh = TrySuppressRst(vfKey, vfHost);
+			_rstDropMode = vfPrevDrop;
+			lock (Sync)
+			{
+				RespLast.Remove(vfKey);
+				RstSuppCount.Remove(vfKey);
+				VoiceFlowHosts.Remove(vfKey);
+			}
+			if (!vfUnhandled || vfHost != "gateway.discord.gg" || vfNoData || !vfFresh)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL rst: голосовой поток без приёма (gateway) — SNI в RstLoop, RST подавлен только при свежих данных сервера");
+			}
+			else
+			{
+				stringBuilder.AppendLine("ok   rst: голосовой поток без приёма (gateway.discord.gg) находится по SNI в RstLoop, RST подавлен при свежих данных сервера и проходит без них");
+			}
 			string host;
 			if (!TryResolveHost("^example.com", out host) || host != "example.com" || !TryResolveHost("*.example.com ", out host) || host != "example.com" || TryResolveHost("192.0.2.0/24", out host) || TryResolveHost("example.com:443", out host) || TryResolveHost("2001:db8::1", out host) || TryResolveHost("", out host))
 			{
@@ -2104,14 +2607,14 @@ namespace Trickster
 				stringBuilder.AppendLine("ok   откат приёма: 0→1→3→4→5→6, fake→«без обхода» после второго провала, без шаблона 3/4 пропускаются");
 			}
 
-			if (DefaultTrickFor("discord.com") != 0 || DefaultTrickFor("media.discordapp.net") != 0 || DefaultTrickFor("discord.gg") != 0 || DefaultTrickFor("gateway.discord.gg") != 0 || DefaultTrickFor("cdn.discordapp.com") != 0 || DefaultTrickFor("updates.discord.com") != 0 || DefaultTrickFor(null) != 0 || DefaultTrickFor("discordapp.com") != 0 || DefaultTrickFor("discordapp.net") != 0 || DefaultTrickFor("x.discord.media") != 4 || DefaultTrickFor("discord.media") != 4)
+			if (DefaultTrickFor("discord.com") != 0 || DefaultTrickFor("media.discordapp.net") != 0 || DefaultTrickFor("discord.gg") != 0 || DefaultTrickFor("gateway.discord.gg") != 0 || DefaultTrickFor("cdn.discordapp.com") != 0 || DefaultTrickFor("updates.discord.com") != 0 || DefaultTrickFor(null) != 0 || DefaultTrickFor("discordapp.com") != 0 || DefaultTrickFor("discordapp.net") != 0 || DefaultTrickFor("x.discord.media") != 0 || DefaultTrickFor("discord.media") != 0 || DefaultTrickFor("finland14094.discord.media") != 0)
 			{
 				num++;
-				stringBuilder.AppendLine("FAIL приём по умолчанию: Discord → hostfakesplit (0), голос/демонстрация (*.discord.media) → 4");
+				stringBuilder.AppendLine("FAIL приём по умолчанию: Discord и голос/демонстрация (*.discord.media) → hostfakesplit (0)");
 			}
 			else
 			{
-				stringBuilder.AppendLine("ok   приём по умолчанию: Discord → hostfakesplit (0), *.discord.media → 4");
+				stringBuilder.AppendLine("ok   приём по умолчанию: Discord и *.discord.media → hostfakesplit (0)");
 			}
 			DateTime dateTime = new DateTime(2026, 11, 27, 10, 0, 0);
 			if (IsSecondFakeFail(null, dateTime, 10) || IsSecondFakeFail(dateTime, dateTime.AddMinutes(2.0), 10) || !IsSecondFakeFail(dateTime, dateTime.AddMinutes(10.0), 10) || IsOffExpired(dateTime, dateTime.AddMinutes(29.0), 30) || !IsOffExpired(dateTime, dateTime.AddMinutes(30.0), 30) || IsCountedFailure(0, 1) || IsCountedFailure(4, 3) || !IsCountedFailure(1, 1) || IsCountedFailure(1, 2))
@@ -3192,7 +3695,7 @@ namespace Trickster
 				bool flag133 = ShadowLearn.Due(now.AddMinutes(5.0));
 				bool flag134 = ShadowLearn.Due(now.AddMinutes(10.0));
 				int num92 = 0;
-				for (int num93 = 0; num93 < 24; num93++)
+				for (int num93 = 0; num93 < ShadowLearn.DayBudget; num93++)
 				{
 					if (ShadowLearn.NoteProbe(now.AddMinutes(10 + num93)))
 					{
@@ -3201,6 +3704,8 @@ namespace Trickster
 				}
 				bool flag135 = ShadowLearn.NoteProbe(now.AddMinutes(84.0));
 				bool flag136 = ShadowLearn.Due(now.AddMinutes(64.0));
+				bool flag137 = ShadowLearn.NoteProbe(now.AddDays(1.0));
+				bool flag138 = ShadowLearn.Due(now.AddDays(1.0)) && ShadowLearn.ProbesLeft(now.AddDays(1.0)) == ShadowLearn.DayBudget - 1;
 				SetNetForTest("net-A");
 				string localNet4 = LocalNet;
 				SetNetForTest("net-B");
@@ -3233,10 +3738,15 @@ namespace Trickster
 					num++;
 					stringBuilder.AppendLine("FAIL фон: суточный бюджет не исчерпан");
 				}
-				else if (num92 != 24 || flag135)
+				else if (num92 != ShadowLearn.DayBudget || flag135)
 				{
 					num++;
-					stringBuilder.AppendLine("FAIL фон: бюджет (" + num92 + " из " + 24 + ", сверх=" + flag135 + ")");
+					stringBuilder.AppendLine("FAIL фон: бюджет (" + num92 + " из " + ShadowLearn.DayBudget + ", сверх=" + flag135 + ")");
+				}
+				else if (!flag137 || !flag138)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL фон: бюджет не сбрасывается на следующий день (" + flag137 + "/" + flag138 + ")");
 				}
 				else if (array64.Length != 1 || array64[0] != 5)
 				{
@@ -3255,7 +3765,489 @@ namespace Trickster
 				}
 				else
 				{
-					stringBuilder.AppendLine("ok   фон: интервал 10 мин, бюджет " + 24 + " в сутки, кандидаты по сети без дублей, откат берёт запасной приём");
+					stringBuilder.AppendLine("ok   фон: интервал 10 мин, бюджет " + ShadowLearn.DayBudget + " в сутки (сброс на следующий день), кандидаты по сети без дублей, откат берёт запасной приём");
+				}
+				bool allModesBefore = AllModesEnabled;
+				bool sabBefore2 = SabotageAllowed;
+				try
+				{
+					SabotageAllowed = false;
+					ShadowLearn.AddCandidate("ext.example", 15, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 13, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 8, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 9, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 10, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 11, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 12, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 16, localNet4);
+					ShadowLearn.AddCandidate("ext.example", 17, localNet4);
+					ShadowLearn.Reload();
+					int[] extCands = ShadowLearn.CandidatesFor("ext.example", localNet4);
+					AllModesEnabled = true;
+					bool extOk = extCands.Length == 2 && extCands[0] == 15 && extCands[1] == 13 && CandidateAfterFail("ext.example", 1) == 15 && CandidateAfterFail("ext.example", 1, new int[] { 15 }) == 13 && CandidateAfterFail("ext.example", 1, new int[] { 15, 13 }) == -1;
+					AllModesEnabled = false;
+					extOk = extOk && CandidateAfterFail("ext.example", 1) == -1;
+					if (!extOk)
+					{
+						num++;
+						stringBuilder.AppendLine("FAIL фон: расширенные приёмы 13..15 как кандидаты (" + extCands.Length + ")");
+					}
+					else
+					{
+						stringBuilder.AppendLine("ok   фон: расширенные приёмы 13..15 — кандидаты в откате только при «Все режимы», 8..12/16/17 отброшены");
+					}
+					// Своя стратегия, не подошедшая в этой сети (NoteFailed), не должна возвращаться из отката
+					string ownFailDirPrev = CustomStrategies.DirOverride;
+					string ownFailDir = Path.Combine(Path.GetTempPath(), "zo-cs-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+					try
+					{
+						Directory.CreateDirectory(ownFailDir);
+						CustomStrategies.DirOverride = ownFailDir;
+						CustomStrategies.Reload();
+						CustomStrategy ownFail = new CustomStrategy();
+						ownFail.Cuts = "1";
+						ownFail.Fakes = 1;
+						ownFail.Fool = 1;
+						int ownFailId = CustomStrategies.Register(ownFail);
+						ShadowLearn.AddCandidate("ownfail.example", ownFailId, localNet4);
+						ShadowLearn.Reload();
+						bool ownFailTaken = ownFailId >= 100 && CandidateAfterFail("ownfail.example", 1) == ownFailId;
+						bool ownFailNoted = CustomStrategies.NoteFailed(ownFail.Signature, localNet4);
+						bool ownFailGone = ownFailNoted && CandidateAfterFail("ownfail.example", 1) == -1;
+						if (!ownFailTaken || !ownFailGone)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: своя стратегия после отказа в сети осталась кандидатом отката");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: своя стратегия, не подошедшая в сети, не возвращается кандидатом отката");
+						}
+					}
+					finally
+					{
+						CustomStrategies.DirOverride = ownFailDirPrev;
+						CustomStrategies.Reload();
+						try
+						{
+							Directory.Delete(ownFailDir, true);
+						}
+						catch
+						{
+						}
+					}
+					// семейный запасной вариант: у edge-хоста своих кандидатов нет — после встроенных
+					// берём подтверждённую свою стратегию того же базового домена, чужие семьи не трогаем
+					string famDirPrev = CustomStrategies.DirOverride;
+					string famDir = Path.Combine(Path.GetTempPath(), "zo-cs-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+					try
+					{
+						Directory.CreateDirectory(famDir);
+						CustomStrategies.DirOverride = famDir;
+						CustomStrategies.Reload();
+						CustomStrategy famOwn = new CustomStrategy();
+						famOwn.Cuts = "1";
+						famOwn.Fakes = 1;
+						famOwn.Fool = 1;
+						int famId = CustomStrategies.Register(famOwn);
+						bool famVerified = famId >= 100 && CustomStrategies.SetResult(famId, "redirector.googlevideo.com", true);
+						string famEdge = "rr6---sn-uxaxufvg0-n8me.googlevideo.com";
+						int[] famIds = CustomStrategies.VerifiedFamilyIds(famEdge);
+						bool famOk = famVerified && famIds.Length == 1 && famIds[0] == famId
+							&& CustomStrategies.BaseDomain(famEdge) == "googlevideo.com"
+							&& CustomStrategies.BaseDomain("redirector.googlevideo.com") == "googlevideo.com"
+							&& CustomStrategies.BaseDomain("youtube.com") == "youtube.com"
+							&& CustomStrategies.BaseDomain("www.youtube.com") == "youtube.com"
+							&& CustomStrategies.BaseDomain("foo.co.uk") == "foo.co.uk"
+							&& CustomStrategies.BaseDomain("bar.co.uk") == "bar.co.uk"
+							&& CustomStrategies.BaseDomain("www.bbc.co.uk") == "bbc.co.uk"
+							&& CustomStrategies.BaseDomain("127.0.0.1") == ""
+							&& CustomStrategies.BaseDomain("10.0.0.1") == ""
+							&& CustomStrategies.BaseDomain(".co.uk") == ".co.uk"
+							&& CustomStrategies.BaseDomain("co.uk") == "co.uk"
+							&& CustomStrategies.AppendConfirmedHost("", " a.example ") == "a.example"
+							&& CustomStrategies.AppendConfirmedHost("a.example,www.youtube.com", "a.example") == "www.youtube.com,a.example"
+							&& CustomStrategies.VerifiedFamilyIds("other.example").Length == 0
+							&& CandidateAfterFail(famEdge, 1) == famId
+							&& CandidateAfterFail(famEdge, 1, new int[] { famId }) == -1
+							&& CandidateAfterFail("redirector.googlevideo.com", 1) == famId
+							&& CandidateAfterFail("redirector.googlevideo.com", 1, new int[] { famId }) == -1;
+						if (!famOk)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: семейный запасной вариант своих стратегий (" + famId + ", " + famIds.Length + ", " + CandidateAfterFail(famEdge, 1) + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: edge-хост без своих кандидатов берёт подтверждённую свою стратегию того же базового домена");
+						}
+						// тот же хост: точный кандидат не сохранился — семейный список всё равно отдаёт подтверждённую свою
+						CustomStrategy famSame = new CustomStrategy();
+						famSame.Cuts = "mid";
+						famSame.Fakes = 1;
+						famSame.Fool = 1;
+						int famSameId = CustomStrategies.Register(famSame);
+						bool famSameVerified = famSameId >= 100 && CustomStrategies.SetResult(famSameId, famEdge, true);
+						bool famSameOk = famSameVerified && Array.IndexOf(CustomStrategies.VerifiedFamilyIds(famEdge), famSameId) >= 0
+							&& CandidateAfterFail(famEdge, 1, new int[] { famId }) == famSameId;
+						// повторная проверка на другом хосте не должна отнимать стратегию у прежней семьи
+						bool famMoved = CustomStrategies.SetResult(famId, "www.youtube.com", true);
+						bool famMovedOk = famMoved
+							&& Array.IndexOf(CustomStrategies.VerifiedFamilyIds(famEdge), famId) >= 0
+							&& Array.IndexOf(CustomStrategies.VerifiedFamilyIds("www.youtube.com"), famId) >= 0;
+						// откат edge-хоста: подтверждённая своя для самого хоста (famSameId) выбирается
+						// раньше семейной (famId) и раньше встроенных, попадает в FailChain.Tried и
+						// больше не повторяется; следом один раз пробуется семейная; после исчерпания
+						// своих и встроенных — «без обхода» (2)
+						ResetWaveForTest();
+						CommitLearnForTest(famEdge, 1, localNet4);
+						lock (Sync)
+						{
+							FakeFailAt[famEdge] = DateTime.Now.AddMinutes(-11.0);
+						}
+						Failover(famEdge);
+						int famFirst = GetHostTrick(famEdge);
+						bool famTried = false;
+						lock (Sync)
+						{
+							FailChainState famChain;
+							if (FailChain.TryGetValue(famEdge, out famChain)) famTried = famChain.Tried.Contains(famSameId);
+						}
+						Failover(famEdge);
+						int famSecond = GetHostTrick(famEdge);
+						bool famRepeat = famSecond == famSameId;
+						int famIdCount = famSecond == famId ? 1 : 0;
+						for (int fi = 0; fi < 24 && GetHostTrick(famEdge) != 2; fi++)
+						{
+							Failover(famEdge);
+							int nowTrick = GetHostTrick(famEdge);
+							if (nowTrick == famSameId) famRepeat = true;
+							if (nowTrick == famId) famIdCount++;
+						}
+						int famLast = GetHostTrick(famEdge);
+						// отказ семейной стратегии в текущей сети исключает её из семейного списка
+						bool famNoteFail = CustomStrategies.NoteFailed(famOwn.Signature, localNet4);
+						bool famExcluded = famNoteFail && Array.IndexOf(CustomStrategies.VerifiedFamilyIds(famEdge), famId) < 0
+							&& CandidateAfterFail(famEdge, 1) == famSameId
+							&& CandidateAfterFail(famEdge, 1, new int[] { famSameId }) == -1;
+						if (!famSameOk || !famMovedOk || famFirst != famSameId || famSecond != famId || !famTried || famRepeat || famIdCount != 1 || famLast != 2 || !famExcluded)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: семейный откат в Failover (" + famSameOk + ", " + famMovedOk + ", " + famFirst + ", " + famSecond + ", " + famTried + ", " + famRepeat + ", " + famIdCount + ", " + famLast + ", " + famExcluded + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: семейный откат edge-хоста выбирает свою для хоста, затем семейную, не повторяет их и исключает после отказа в сети");
+						}
+					}
+					finally
+					{
+						CustomStrategies.DirOverride = famDirPrev;
+						CustomStrategies.Reload();
+						try
+						{
+							Directory.Delete(famDir, true);
+						}
+						catch
+						{
+						}
+					}
+					AllModesEnabled = true;
+					ShadowLearn.AddCandidate("chain.example", 14, localNet4);
+					ShadowLearn.Reload();
+					CommitLearnForTest("chain.example", 15, localNet4);
+					Failover("chain.example");
+					int chain1 = GetHostTrick("chain.example");
+					Failover("chain.example");
+					int chain2 = GetHostTrick("chain.example");
+					Failover("chain.example");
+					int chain3 = GetHostTrick("chain.example");
+					if (chain1 != 14 || chain2 != 2 || chain3 != 2)
+					{
+						num++;
+						stringBuilder.AppendLine("FAIL фон: цепочка отказа 15→14→2 (" + chain1 + "→" + chain2 + "→" + chain3 + ")");
+					}
+					else
+					{
+						stringBuilder.AppendLine("ok   фон: цепочка отказа 15→14→2 — пройденные приёмы не повторяются");
+					}
+					// Своя стратегия, подтверждённая пробой на этом хосте в этой сети, выбирается
+					// в откате раньше оставшихся встроенных приёмов (а не только когда они кончились)
+					string prefDirPrev = CustomStrategies.DirOverride;
+					string prefDir = Path.Combine(Path.GetTempPath(), "zo-cs-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+					try
+					{
+						Directory.CreateDirectory(prefDir);
+						CustomStrategies.DirOverride = prefDir;
+						CustomStrategies.Reload();
+						CustomStrategy prefOwn = new CustomStrategy();
+						prefOwn.Cuts = "1";
+						prefOwn.Fakes = 1;
+						prefOwn.Fool = 1;
+						int prefId = CustomStrategies.Register(prefOwn);
+						bool prefVerified = prefId >= 100 && CustomStrategies.SetResult(prefId, "pref.example", true);
+						ShadowLearn.AddCandidate("pref.example", prefId, localNet4);
+						ShadowLearn.Reload();
+						ResetWaveForTest();
+						CommitLearnForTest("pref.example", 0, localNet4);
+						Failover("pref.example");
+						int prefFirst = GetHostTrick("pref.example");
+						Failover("pref.example");
+						int prefSecond = GetHostTrick("pref.example");
+						if (!prefVerified || prefFirst != prefId || prefSecond != 1)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: подтверждённая своя стратегия в откате (" + prefFirst + "→" + prefSecond + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: подтверждённая своя стратегия выбирается в откате раньше оставшихся встроенных приёмов");
+						}
+						// встроенный кандидат, стоящий первым в списке, не прячет подтверждённую свою
+						ShadowLearn.AddCandidate("pref2.example", 5, localNet4);
+						ShadowLearn.AddCandidate("pref2.example", prefId, localNet4);
+						ShadowLearn.Reload();
+						ResetWaveForTest();
+						CommitLearnForTest("pref2.example", 0, localNet4);
+						Failover("pref2.example");
+						int pref2First = GetHostTrick("pref2.example");
+						// волна уступает подтверждённой своей (семейство волны 0 → приём 0, текущий 1)
+						ShadowLearn.AddCandidate("pref3.example", prefId, localNet4);
+						ShadowLearn.Reload();
+						ResetWaveForTest();
+						NoteHostFail("wave-p1.example");
+						NoteHostFail("wave-p2.example");
+						NoteHostFail("wave-p3.example");
+						bool prefWave = InWave && WaveTrick(1) != 1;
+						CommitLearnForTest("pref3.example", 1, localNet4);
+						Failover("pref3.example");
+						int pref3First = GetHostTrick("pref3.example");
+						ResetWaveForTest();
+						if (!prefVerified || pref2First != prefId || !prefWave || pref3First != prefId)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: своя в откате против встроенного кандидата и волны (" + pref2First + ", " + prefWave + ", " + pref3First + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: своя в откате выбирается и когда встроенный кандидат первый в списке, и когда активна волна");
+						}
+						// ветка num2 == 2 (fake отказал повторно): подтверждённая своя тоже раньше встроенного кандидата
+						ShadowLearn.AddCandidate("pref4.example", 5, localNet4);
+						ShadowLearn.AddCandidate("pref4.example", prefId, localNet4);
+						ShadowLearn.Reload();
+						ResetWaveForTest();
+						CommitLearnForTest("pref4.example", 1, localNet4);
+						lock (Sync)
+						{
+							FakeFailAt["pref4.example"] = DateTime.Now.AddMinutes(-11.0);
+						}
+						Failover("pref4.example");
+						int pref4First = GetHostTrick("pref4.example");
+						if (pref4First != prefId)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: своя в откате при num2 == 2 (" + pref4First + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: своя в откате выбирается и при num2 == 2 (fake отказал повторно)");
+						}
+						// подтверждённая своя выбирается в откате и без кандидата в этой сети:
+						// фоновая проба при работающем встроенном приёме подтверждённые формы не проверяет,
+						// поэтому кандидата-своей в сети может не быть (28.12 youtube.com прошёл в живом
+						// трафике 0→1→3→4→5→6→8→9→10→11→13→14, хотя своя для youtube.com была подтверждена)
+						CustomStrategy pref5Own = new CustomStrategy();
+						pref5Own.Cuts = "mid";
+						pref5Own.Fakes = 2;
+						pref5Own.Fool = 1;
+						int pref5Id = CustomStrategies.Register(pref5Own);
+						bool pref5Verified = pref5Id >= 100 && CustomStrategies.SetResult(pref5Id, "pref5.example", true);
+						ResetWaveForTest();
+						CommitLearnForTest("pref5.example", 0, localNet4);
+						Failover("pref5.example");
+						int pref5First = GetHostTrick("pref5.example");
+						// и на другом хосте той же семьи — по VerifiedFamilyIds (точной своей у него нет)
+						ResetWaveForTest();
+						CommitLearnForTest("edge.pref5.example", 0, localNet4);
+						Failover("edge.pref5.example");
+						int pref5Edge = GetHostTrick("edge.pref5.example");
+						// отказавшая в этой сети (NoteFailed) — не выбирается, идёт штатный переход 0→1
+						ResetWaveForTest();
+						CommitLearnForTest("dead.pref5.example", 0, localNet4);
+						bool pref5Failed = pref5Verified && CustomStrategies.NoteFailed(pref5Own.Signature, localNet4);
+						Failover("dead.pref5.example");
+						int pref5Dead = GetHostTrick("dead.pref5.example");
+						if (!pref5Verified || pref5First != pref5Id || pref5Edge != pref5Id || !pref5Failed || pref5Dead != 1)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: своя в откате без кандидата в сети (" + pref5First + ", " + pref5Edge + ", " + pref5Dead + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: подтверждённая своя выбирается в откате и без кандидата в сети — на хосте и в семье");
+						}
+						// активная неподтверждённая своя (current >= 100), прошедшая две фоновые пробы,
+						// подтверждается в реестре (ConfirmOwnForHost) — иначе так и осталась бы Verified=false
+						CustomStrategy pref6Own = new CustomStrategy();
+						pref6Own.Cuts = "1,mid,mid+4";
+						pref6Own.Fakes = 2;
+						pref6Own.Fool = 3;
+						int pref6Id = CustomStrategies.Register(pref6Own);
+						bool pref6Fresh = pref6Id >= 100 && !CustomStrategies.IsVerifiedUsable(pref6Id);
+						bool pref6BuiltIn = ConfirmOwnForHost(5, "pref6.example", localNet4, TricksterEngine.NetVersion);
+						bool pref6WrongNet = !ConfirmOwnForHost(pref6Id, "pref6.example", localNet4 + "-other", TricksterEngine.NetVersion);
+						bool pref6WrongVer = !ConfirmOwnForHost(pref6Id, "pref6.example", localNet4, TricksterEngine.NetVersion - 1);
+						bool pref6StillFresh = pref6Fresh && !CustomStrategies.IsVerifiedUsable(pref6Id);
+						bool pref6Confirmed = ConfirmOwnForHost(pref6Id, "pref6.example", localNet4, TricksterEngine.NetVersion);
+						CustomStrategy pref6Stored = pref6Confirmed ? CustomStrategies.Get(pref6Id) : null;
+						bool pref6Ok = pref6Fresh && pref6BuiltIn && pref6WrongNet && pref6WrongVer && pref6StillFresh && pref6Confirmed
+							&& pref6Stored != null && pref6Stored.Verified && CustomStrategies.ConfirmedForHost(pref6Stored, "pref6.example")
+							&& CustomStrategies.IsVerifiedUsable(pref6Id)
+							&& Array.IndexOf(CustomStrategies.AutoTuneCustomIds("pref6.example"), pref6Id) >= 0;
+						if (!pref6Ok)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: подтверждение активной неподтверждённой своей (" + pref6Id + ", " + pref6Fresh + ", " + pref6BuiltIn + ", " + pref6WrongNet + ", " + pref6WrongVer + ", " + pref6Confirmed + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: активная неподтверждённая своя подтверждается после двух проб (сеть и версия сети сверяются)");
+						}
+						// успешное подтверждение снимает прежние отметки отказа в сети и на хосте
+						// (ревью DeepSeek 28.12.2026): иначе Verified=true, но стратегия остаётся невидимой
+						CustomStrategy pref7Own = new CustomStrategy();
+						pref7Own.Cuts = "mid+4";
+						pref7Own.Fakes = 2;
+						pref7Own.Fool = 1;
+						int pref7Id = CustomStrategies.Register(pref7Own);
+						bool pref7Marked = pref7Id >= 100 && CustomStrategies.NoteFailed(pref7Own.Signature, localNet4)
+							&& CustomStrategies.NoteHostFailed(pref7Own.Signature, "pref7.example", localNet4);
+						bool pref7Unusable = pref7Marked && !CustomStrategies.IsVerifiedUsable(pref7Id)
+							&& Array.IndexOf(CustomStrategies.AutoTuneCustomIds("pref7.example"), pref7Id) < 0;
+						bool pref7Confirmed = ConfirmOwnForHost(pref7Id, "pref7.example", localNet4, TricksterEngine.NetVersion);
+						CustomStrategy pref7Stored = pref7Confirmed ? CustomStrategies.Get(pref7Id) : null;
+						bool pref7Ok = pref7Unusable && pref7Confirmed && pref7Stored != null
+							&& CustomStrategies.IsVerifiedUsable(pref7Id) && !CustomStrategies.IsFailed(pref7Own.Signature)
+							&& !CustomStrategies.IsHostFailed(pref7Stored, "pref7.example")
+							&& CustomStrategies.CurrentUsable(pref7Stored, "pref7.example")
+							&& Array.IndexOf(CustomStrategies.AutoTuneCustomIds("pref7.example"), pref7Id) >= 0;
+						if (!pref7Ok)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: подтверждение не снимает отметки отказа в сети и на хосте (" + pref7Id + ", " + pref7Marked + ", " + pref7Unusable + ", " + pref7Confirmed + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: подтверждение снимает прежние отметки отказа в сети и на хосте");
+						}
+						// сбой записи tried при снятии отметок: ClearFailMarks откатывает ключи и возвращает false,
+						// а ConfirmOwnForHost не считает такой исход успехом (NIT DeepSeek 28.12.2026)
+						CustomStrategy pref8Own = new CustomStrategy();
+						pref8Own.Cuts = "1,mid+2";
+						pref8Own.Fakes = 2;
+						pref8Own.Fool = 1;
+						int pref8Id = CustomStrategies.Register(pref8Own);
+						bool pref8Marked = pref8Id >= 100 && CustomStrategies.NoteFailed(pref8Own.Signature, localNet4);
+						// делаем запись tried невозможной: на месте файла — каталог (strategies.txt при этом пишется)
+						string pref8Tried = Path.Combine(prefDir, "engine-strategies-tried.txt");
+						bool pref8Blocked = false;
+						bool pref8ClearFailed;
+						try
+						{
+							File.Delete(pref8Tried);
+							Directory.CreateDirectory(pref8Tried);
+							pref8Blocked = true;
+							pref8ClearFailed = !CustomStrategies.ClearFailMarks(pref8Id, "pref8.example", localNet4);
+						}
+						finally
+						{
+							if (pref8Blocked) { try { Directory.Delete(pref8Tried, true); } catch { } }
+						}
+						bool pref8Kept = pref8ClearFailed && CustomStrategies.IsFailed(pref8Own.Signature);
+						bool pref8ConfirmFails;
+						try
+						{
+							Directory.CreateDirectory(pref8Tried);
+							pref8ConfirmFails = !ConfirmOwnForHost(pref8Id, "pref8.example", localNet4, TricksterEngine.NetVersion);
+						}
+						finally
+						{
+							try { Directory.Delete(pref8Tried, true); } catch { }
+						}
+						// после возврата каталога подтверждение проходит и снимает отметку
+						bool pref8Confirmed = ConfirmOwnForHost(pref8Id, "pref8.example", localNet4, TricksterEngine.NetVersion);
+						bool pref8Ok = pref8Marked && pref8Kept && pref8ConfirmFails && pref8Confirmed && !CustomStrategies.IsFailed(pref8Own.Signature)
+							&& CustomStrategies.IsVerifiedUsable(pref8Id);
+						if (!pref8Ok)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: сбой записи tried при подтверждении (" + pref8Id + ", " + pref8Marked + ", " + pref8ClearFailed + ", " + pref8Kept + ", " + pref8ConfirmFails + ", " + pref8Confirmed + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: сбой записи tried при снятии отметок — откат, подтверждение не засчитано");
+						}
+						// ResolveCurrentProbe — ветка ShadowLearnTick после двух успешных проб текущего приёма
+						int rpCid;
+						int rpFound;
+						int rpBuiltIn = ResolveCurrentProbe(5, "rp.example", localNet4, TricksterEngine.NetVersion, out rpCid, out rpFound);
+						bool rpBuiltInOk = rpBuiltIn == 0 && rpFound == 5 && rpCid == -1;
+						int rpNet = ResolveCurrentProbe(pref6Id, "pref6.example", localNet4 + "-other", TricksterEngine.NetVersion, out rpCid, out rpFound);
+						bool rpNetOk = rpNet == 1 && rpFound == -1 && rpCid == -1;
+						int rpVer = ResolveCurrentProbe(pref6Id, "pref6.example", localNet4, TricksterEngine.NetVersion - 1, out rpCid, out rpFound);
+						bool rpVerOk = rpVer == 2 && rpFound == -1 && rpCid == -1;
+						int rpSave = ResolveCurrentProbe(999, "pref6.example", localNet4, TricksterEngine.NetVersion, out rpCid, out rpFound);
+						bool rpSaveOk = rpSave == 3 && rpFound == -1 && rpCid == -1;
+						int rpOk = ResolveCurrentProbe(pref6Id, "pref6.example", localNet4, TricksterEngine.NetVersion, out rpCid, out rpFound);
+						bool rpOkOk = rpOk == 0 && rpFound == pref6Id && rpCid == pref6Id && CustomStrategies.IsVerifiedUsable(pref6Id);
+						bool rpAllOk = rpBuiltInOk && rpNetOk && rpVerOk && rpSaveOk && rpOkOk;
+						if (!rpAllOk)
+						{
+							num++;
+							stringBuilder.AppendLine("FAIL фон: ResolveCurrentProbe (встроенный " + rpBuiltIn + ", сеть " + rpNet + ", версия " + rpVer + ", сохранение " + rpSave + ", своя " + rpOk + ", found " + rpFound + ", customId " + rpCid + ")");
+						}
+						else
+						{
+							stringBuilder.AppendLine("ok   фон: ResolveCurrentProbe — встроенный, своя, смена сети/версии, сбой сохранения");
+						}
+					}
+					finally
+					{
+						CustomStrategies.DirOverride = prefDirPrev;
+						CustomStrategies.Reload();
+						try
+						{
+							Directory.Delete(prefDir, true);
+						}
+						catch
+						{
+						}
+					}
+					ResetWaveForTest();
+					CommitLearnForTest("hfs-fail.example", 0, localNet4);
+					Failover("hfs-fail.example");
+					int hfsNext = GetHostTrick("hfs-fail.example");
+					ResetWaveForTest();
+					CommitLearnForTest("fake-fail.example", 1, localNet4);
+					Failover("fake-fail.example");
+					int fakeNext = GetHostTrick("fake-fail.example");
+					ResetWaveForTest();
+					bool stayOk = NextTrickAfterFail(0, false, true, true) == 1 && NextTrickAfterFail(1, false, true, true) == 3 && NextUntriedTrick(0, false, true, true, new int[] { 0 }) == 1 && NextUntriedTrick(1, false, true, true, new int[] { 1 }) == 3 && hfsNext == 1 && fakeNext == 3;
+					if (!stayOk)
+					{
+						num++;
+						stringBuilder.AppendLine("FAIL фон: штатные переходы отказа 0→1 и 1→3 (" + hfsNext + "→" + fakeNext + ")");
+					}
+					else
+					{
+						stringBuilder.AppendLine("ok   фон: штатные переходы отказа 0→1 (hfs→fake) и 1→3 (fake→fake+multisplit+seqovl) не считаются пройденными");
+					}
+				}
+				finally
+				{
+					AllModesEnabled = allModesBefore;
+					SabotageAllowed = sabBefore2;
 				}
 			}
 			catch (Exception ex4)

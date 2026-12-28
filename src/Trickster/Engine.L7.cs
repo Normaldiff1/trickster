@@ -536,6 +536,10 @@ namespace Trickster
 			string text = (flag2 ? ParseSni(packet, num2, num3) : null);
 			if (text != null)
 			{
+				if (IsVoiceHost(text))
+				{
+					NoteVoiceFlow(key, text);
+				}
 				if (!IsTcpTarget(text, packet, ipHdr))
 				{
 					MarkDone(key, null, false, num4, null);
@@ -613,6 +617,10 @@ namespace Trickster
 				return true;
 			}
 			string text2 = Encoding.ASCII.GetString(value.Buf, off, nlen);
+			if (IsVoiceHost(text2))
+			{
+				NoteVoiceFlow(key, text2);
+			}
 			if (!IsTcpTarget(text2, packet, ipHdr))
 			{
 				if (!FlushFlow(value, packet, addr, ipHdr, num))
@@ -654,6 +662,18 @@ namespace Trickster
 				break;
 			case 3:
 				flag4 = SendSplitPatternFromBuffer(value, packet, addr, ipHdr, num, _multiPattern, 8, 664, 1);
+				break;
+			case 8:
+				flag4 = SendSdMultiDisorderFromBuffer(value, packet, addr, ipHdr, num);
+				break;
+			case 9:
+				flag4 = SendFakeDsModFromBuffer(value, packet, addr, ipHdr, num);
+				break;
+			case 10:
+				flag4 = SendHfsModFromBuffer(value, packet, addr, ipHdr, num);
+				break;
+			case 11:
+				flag4 = SendSplitPosFromBuffer(value, packet, addr, ipHdr, num);
 				break;
 			case 13:
 				flag4 = SendLongDisorderFromBuffer(value, packet, addr, ipHdr, num);

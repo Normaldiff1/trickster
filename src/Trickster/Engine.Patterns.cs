@@ -204,18 +204,36 @@ namespace Trickster
 			return EmitRaw(packet, ipHdr, hdrLen, array3, baseSeq + (uint)num, addr, true);
 		}
 
+		private static byte[] CustomPattern(int pat)
+		{
+			if (pat == 1)
+			{
+				return _multiPattern;
+			}
+			if (pat == 2)
+			{
+				return _googlePattern;
+			}
+			if (pat == 3)
+			{
+				return _pattern;
+			}
+			return null;
+		}
+
 		private static bool SendCustomFromBuffer(Flow fl, byte[] packet, byte[] addr, int ipHdr, int hdrLen, CustomStrategy spec)
 		{
 			if (spec == null || fl == null || fl.Buf == null || fl.Len < 32)
 			{
 				return false;
 			}
-			if (spec.Fakes > 0 && !Md5Fits(packet, ipHdr, hdrLen - ipHdr))
+			if (spec.Fakes > 0 && (spec.Fool & 16) != 0 && !Md5Insertable(packet, ipHdr, hdrLen - ipHdr))
 			{
 				return false;
 			}
-			bool flag = (spec.Fool & 1) != 0;
-			if (flag && !HasTcpTimestamp(packet, ipHdr, hdrLen - ipHdr))
+			bool breakTs = (spec.Fool & 1) != 0;
+			bool tsUp = (spec.Fool & 8) != 0;
+			if ((breakTs || tsUp) && !HasTcpTimestamp(packet, ipHdr, hdrLen - ipHdr))
 			{
 				return false;
 			}
@@ -223,6 +241,7 @@ namespace Trickster
 			int off;
 			int nlen;
 			bool flag2 = FindSniPos(fl.Buf, 0, len, out off, out nlen);
+			int mid = flag2 ? (off + nlen / 2) : (len / 2);
 			List<int> list = new List<int>();
 			string[] array = spec.Cuts.Split(',');
 			foreach (string text in array)
@@ -231,13 +250,18 @@ namespace Trickster
 				if (text2.Length != 0)
 				{
 					int result = -1;
+					int delta;
 					if (text2 == "mid")
 					{
-						result = (flag2 ? (off + nlen / 2) : (len / 2));
+						result = mid;
 					}
-					else if (text2 == "mid+4")
+					else if (text2.StartsWith("mid+") && int.TryParse(text2.Substring(4), out delta))
 					{
-						result = (flag2 ? (off + nlen / 2) : (len / 2)) + 4;
+						result = mid + delta;
+					}
+					else if (text2.StartsWith("mid-") && int.TryParse(text2.Substring(4), out delta))
+					{
+						result = mid - delta;
 					}
 					else if (!int.TryParse(text2, out result))
 					{
@@ -257,19 +281,41 @@ namespace Trickster
 			byte[] array2 = null;
 			if (spec.Ovl > 0)
 			{
-				array2 = ((spec.Pat == 1) ? _multiPattern : _googlePattern);
+				array2 = CustomPattern(spec.Pat);
 				if (array2 == null || array2.Length == 0)
 				{
 					return false;
 				}
 			}
+			byte[] patSlice = null;
+			if (spec.Pat != 0 && array2 == null)
+			{
+				byte[] pat = CustomPattern(spec.Pat);
+				if (pat != null && pat.Length > 0)
+				{
+					patSlice = TemplateSlice(pat, Math.Min(pat.Length, 664));
+				}
+			}
 			uint baseSeq = fl.BaseSeq;
 			int num = (((spec.Fool & 2) != 0) ? (-10000) : 0);
-			byte[] array3 = new byte[(array2 != null) ? Math.Min(array2.Length, 664) : Math.Min(len, 664)];
+			byte[] array3 = new byte[Math.Min(len, 664)];
+			bool md5 = (spec.Fool & 16) != 0;
+			bool badSum = (spec.Fool & 4) != 0;
+			int ackDrop = ((spec.Fool & 32) != 0) ? ((FakeAckDrop != 0) ? FakeAckDrop : 69000) : 0;
 			for (int j = 0; j < spec.Fakes; j++)
 			{
-				byte[] payload = ((array2 != null && spec.Ovl > 0) ? array2 : array3);
-				if (!EmitRaw(packet, ipHdr, hdrLen, payload, baseSeq, addr, flag, num * (j + 1)))
+				byte[] payload = ((array2 != null && spec.Ovl > 0) ? array2 : ((patSlice != null) ? patSlice : array3));
+				EmitOpts opts = new EmitOpts();
+				opts.BreakTs = breakTs;
+				opts.TsUp = tsUp;
+				opts.BadSeqDelta = num * (j + 1);
+				opts.Ttl = spec.Ttl;
+				opts.Md5 = md5;
+				opts.BadSum = badSum;
+				opts.AckDrop = ackDrop;
+				opts.Manual = true;
+				opts.Fake = true;
+				if (!EmitRaw(packet, ipHdr, hdrLen, payload, baseSeq, addr, opts))
 				{
 					return false;
 				}
@@ -523,6 +569,167 @@ namespace Trickster
 			if (len > num4 && !EmitPart(packet, ipHdr, hdrLen, fl.Buf, num4, len - num4, baseSeq + (uint)num4, addr, false, fl.Mss))
 			{
 				return false;
+			}
+			return true;
+		}
+
+		// Буферизованные варианты 8..11 (склейка ClientHello): тот же рисунок, что и в прямом пути ApplySni,
+		// но данные берутся из собранного потока fl.Buf/fl.Len (ревью DeepSeek staging112, MAJOR 1).
+		private static int MidSniPosBuf(byte[] buf, int len)
+		{
+			int off;
+			int nlen;
+			if (FindSniPos(buf, 0, len, out off, out nlen) && nlen >= 4)
+			{
+				return off + nlen / 2;
+			}
+			return len / 2;
+		}
+
+		private static bool SendSdMultiDisorderFromBuffer(Flow fl, byte[] packet, byte[] addr, int ipHdr, int hdrLen)
+		{
+			if (fl == null || fl.Buf == null || fl.Len < 32)
+			{
+				return false;
+			}
+			int len = fl.Len;
+			uint baseSeq = fl.BaseSeq;
+			int num4 = MidSniPosBuf(fl.Buf, len);
+			List<int> list = new List<int>();
+			list.Add(1);
+			if (num4 > 2 && num4 < len - 8)
+			{
+				list.Add(num4);
+			}
+			for (int i = list.Count - 1; i >= 0; i--)
+			{
+				int num6 = list[i];
+				int num7 = ((i + 1 < list.Count) ? list[i + 1] : len);
+				if (!EmitPart(packet, ipHdr, hdrLen, fl.Buf, num6, num7 - num6, baseSeq + (uint)num6, addr, false, fl.Mss))
+				{
+					return false;
+				}
+			}
+			return EmitPart(packet, ipHdr, hdrLen, fl.Buf, 0, list[0], baseSeq, addr, false, fl.Mss);
+		}
+
+		private static bool SendFakeDsModFromBuffer(Flow fl, byte[] packet, byte[] addr, int ipHdr, int hdrLen)
+		{
+			if (!Md5Fits(packet, ipHdr, hdrLen - ipHdr))
+			{
+				return false;
+			}
+			if (fl == null || fl.Buf == null || fl.Len < 32)
+			{
+				return false;
+			}
+			if (!HasTcpTimestamp(packet, ipHdr, hdrLen - ipHdr))
+			{
+				return false;
+			}
+			int len = fl.Len;
+			int num3 = 1;
+			int num4 = JitterSplit(MidSniPosBuf(fl.Buf, len), len);
+			if (num4 > 2 && num4 < len - 8)
+			{
+				num3 = num4;
+			}
+			if (num3 <= 0 || num3 > len - 8)
+			{
+				return false;
+			}
+			uint baseSeq = fl.BaseSeq;
+			int num7 = len - num3;
+			byte[] array = new byte[num3];
+			byte[] array2 = new byte[num7];
+			Buffer.BlockCopy(fl.Buf, 0, array, 0, num3);
+			Buffer.BlockCopy(fl.Buf, num3, array2, 0, num7);
+			if (!EmitRaw(packet, ipHdr, hdrLen, array, baseSeq, addr, true))
+			{
+				return false;
+			}
+			if (!EmitPart(packet, ipHdr, hdrLen, fl.Buf, 0, num3, baseSeq, addr, false, fl.Mss))
+			{
+				return false;
+			}
+			if (!EmitRaw(packet, ipHdr, hdrLen, array, baseSeq, addr, true))
+			{
+				return false;
+			}
+			if (!EmitRaw(packet, ipHdr, hdrLen, array2, baseSeq + (uint)num3, addr, true))
+			{
+				return false;
+			}
+			if (!EmitPart(packet, ipHdr, hdrLen, fl.Buf, num3, num7, baseSeq + (uint)num3, addr, false, fl.Mss))
+			{
+				return false;
+			}
+			return EmitRaw(packet, ipHdr, hdrLen, array2, baseSeq + (uint)num3, addr, true);
+		}
+
+		private static bool SendHfsModFromBuffer(Flow fl, byte[] packet, byte[] addr, int ipHdr, int hdrLen)
+		{
+			if (!Md5Fits(packet, ipHdr, hdrLen - ipHdr))
+			{
+				return false;
+			}
+			if (fl == null || fl.Buf == null || fl.Len < 32)
+			{
+				return false;
+			}
+			if (!HasTcpTimestamp(packet, ipHdr, hdrLen - ipHdr))
+			{
+				return false;
+			}
+			byte[] array = ((_googlePattern != null && _googlePattern.Length > 0) ? _googlePattern : _multiPattern);
+			if (array == null || array.Length == 0)
+			{
+				return false;
+			}
+			int len = fl.Len;
+			int num3 = MidSniPosBuf(fl.Buf, len);
+			if (num3 < 2 || num3 > len - 2)
+			{
+				return false;
+			}
+			uint baseSeq = fl.BaseSeq;
+			if (!EmitRaw(packet, ipHdr, hdrLen, array, baseSeq + (uint)num3, addr, true))
+			{
+				return false;
+			}
+			if (!EmitPart(packet, ipHdr, hdrLen, fl.Buf, num3, len - num3, baseSeq + (uint)num3, addr, false, fl.Mss))
+			{
+				return false;
+			}
+			return EmitPart(packet, ipHdr, hdrLen, fl.Buf, 0, num3, baseSeq, addr, false, fl.Mss);
+		}
+
+		private static bool SendSplitPosFromBuffer(Flow fl, byte[] packet, byte[] addr, int ipHdr, int hdrLen)
+		{
+			if (fl == null || fl.Buf == null || fl.Len < 32)
+			{
+				return false;
+			}
+			int len = fl.Len;
+			uint baseSeq = fl.BaseSeq;
+			int num4 = JitterSplit(MidSniPosBuf(fl.Buf, len), len);
+			if (num4 < 2 || num4 > len - 8)
+			{
+				return false;
+			}
+			int[] array = new int[4] { 0, 1, num4, num4 + 2 };
+			if (!EmitPart(packet, ipHdr, hdrLen, fl.Buf, 0, 1, baseSeq, addr, false, fl.Mss))
+			{
+				return false;
+			}
+			for (int i = 1; i < array.Length; i++)
+			{
+				int num5 = array[i];
+				int num6 = ((i + 1 < array.Length) ? array[i + 1] : len);
+				if (num6 > num5 && !EmitPart(packet, ipHdr, hdrLen, fl.Buf, num5, num6 - num5, baseSeq + (uint)num5, addr, false, fl.Mss))
+				{
+					return false;
+				}
 			}
 			return true;
 		}

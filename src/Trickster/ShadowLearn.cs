@@ -14,12 +14,12 @@ namespace Trickster
     /// `engine-candidates.txt` и используется, когда реактивный откат реально
     /// упрётся в отказ.
     ///
-    /// Лимиты: не чаще раза в 10 минут, не больше 24 проб в сутки, только IPv4.
+    /// Лимиты: не чаще раза в 10 минут, не больше 400 проб в сутки (суточный счётчик — на запуск приложения), только IPv4.
     /// </summary>
     internal static class ShadowLearn
     {
         public const int IntervalMinutes = 10;
-        public const int DayBudget = 24;
+        public const int DayBudget = 400;
         private const string Header = "# сеть|host|приём|дата — альтернативы, найденные фоновым обучением (привязка к сети)";
 
         /// <summary>Тумблер «Фоновое обучение альтернатив» (по умолчанию выключен).</summary>
@@ -101,7 +101,7 @@ namespace Trickster
             if (day != _day) { _day = day; _used = 0; }
         }
 
-        /// <summary>Новая сессия движка — счётчик суток начинается заново, интервал тоже.</summary>
+        /// <summary>Новая сессия движка — сбрасывается только интервал; суточный счётчик проб сохраняется до смены даты.</summary>
         public static void ResetSession()
         {
             lock (BudgetGate) { _lastRun = DateTime.MinValue; }
@@ -278,7 +278,10 @@ namespace Trickster
                 if (!string.Equals(e[0], net, StringComparison.Ordinal)) continue;
                 if (!string.Equals(e[1], host, StringComparison.OrdinalIgnoreCase)) continue;
                 if (!int.TryParse(e[2], out t) || t < 0) continue;
-                if (t > 6 && !CustomStrategies.Exists(t)) continue;
+                // расширенные кандидаты — только 13..15 (реализованы и в обычном пути, и в склейке ClientHello);
+                // 8..11, 12 и 16 кандидатами не берутся
+                if (t > 6 && t < 100 && (t < 13 || t > 15)) continue;
+                if (t >= 100 && !CustomStrategies.Exists(t)) continue;
                 if (!res.Contains(t)) res.Add(t);
             }
             return res.ToArray();

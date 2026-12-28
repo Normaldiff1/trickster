@@ -467,6 +467,14 @@ namespace Trickster
 			return Md5InsertAt(packet, ipHdr, tcpHdr, out insertAt);
 		}
 
+		/// <summary>Структурная проверка вставки MD5 без оглядки на глобальную настройку:
+		/// своим стратегиям с Fool&amp;16 опция нужна всегда.</summary>
+		private static bool Md5Insertable(byte[] packet, int ipHdr, int tcpHdr)
+		{
+			int insertAt;
+			return Md5InsertAt(packet, ipHdr, tcpHdr, out insertAt);
+		}
+
 		private static int MidSniPos(byte[] packet, int hdrLen, int payloadLen)
 		{
 			int off;
@@ -519,7 +527,42 @@ namespace Trickster
 
 		private static bool EmitRaw(byte[] packet, int ipHdr, int hdrLen, byte[] payload, uint seq, byte[] addr, bool breakTs, int badSeqDelta)
 		{
-			seq += (uint)badSeqDelta;
+			EmitOpts opts = new EmitOpts();
+			opts.BreakTs = breakTs;
+			opts.BadSeqDelta = badSeqDelta;
+			return EmitRaw(packet, ipHdr, hdrLen, payload, seq, addr, opts);
+		}
+
+		/// <summary>Параметры одной отправляемой «своей» подделки/части (стратегия #100+).</summary>
+		internal sealed class EmitOpts
+		{
+			public bool BreakTs;
+
+			public bool TsUp;
+
+			public int BadSeqDelta;
+
+			public int Ttl;
+
+			public bool Md5;
+
+			public bool BadSum;
+
+			public int AckDrop;
+
+			public bool Manual;
+
+			/// <summary>Сегмент — подделка (не настоящие данные): даже без смены TS не считается частью payload.</summary>
+			public bool Fake;
+		}
+
+		private static bool EmitRaw(byte[] packet, int ipHdr, int hdrLen, byte[] payload, uint seq, byte[] addr, EmitOpts opts)
+		{
+			if (opts == null)
+			{
+				return false;
+			}
+			seq += (uint)opts.BadSeqDelta;
 			int num = hdrLen + payload.Length;
 			if (num > 65535)
 			{
@@ -539,7 +582,7 @@ namespace Trickster
 			array[10] = 0;
 			array[11] = 0;
 			bool flag = false;
-			if (breakTs)
+			if (opts.BreakTs)
 			{
 				if (!BreakTcpTimestamp(array, ipHdr, hdrLen - ipHdr))
 				{
@@ -547,7 +590,27 @@ namespace Trickster
 				}
 				flag = true;
 			}
-			if (flag && Md5SigFoolingSetting)
+			if (opts.TsUp)
+			{
+				if (SetTcpTimestampMax(array, ipHdr, hdrLen - ipHdr))
+				{
+					flag = true;
+				}
+				else if (opts.Ttl == 0)
+				{
+					return false;
+				}
+			}
+			bool isFake = flag || opts.Fake;
+			if (opts.Ttl > 0)
+			{
+				array[8] = (byte)opts.Ttl;
+			}
+			if (opts.AckDrop != 0)
+			{
+				ApplyFakeAckDrop(array, ipHdr, opts.AckDrop);
+			}
+			if (opts.Md5 || (!opts.Manual && flag && Md5SigFoolingSetting))
 			{
 				byte[] dst;
 				int newTcpHdr;
@@ -562,6 +625,10 @@ namespace Trickster
 				else
 				{
 					LogFirst("fake:md5", (dst != null && dst.Length > 65535) ? " подделка без MD5: суммарная длина больше 65535" : " подделка без MD5: заголовок не подошёл под MD5-опцию");
+					if (opts.Md5)
+					{
+						return false; // запрошенный MD5 не подменяем успехом без опции
+					}
 				}
 			}
 			array[ipHdr + 4] = (byte)(seq >> 24);
@@ -596,11 +663,19 @@ namespace Trickster
 			if (!flag2 && _testSink != null)
 			{
 				flag2 = FillIpChecksum(array, ipHdr);
+				if (flag2)
+				{
+					FillTcpChecksum(array, ipHdr, num - ipHdr);
+				}
 			}
 			if (!flag2)
 			{
 				SetSendError("WinDivertHelperCalcChecksums: суммы не посчитаны");
 				return false;
+			}
+			if (opts.BadSum)
+			{
+				CorruptTcpChecksum(array, ipHdr, hdrLen - ipHdr);
 			}
 			if (_testSink != null)
 			{
@@ -609,6 +684,8 @@ namespace Trickster
 				testSeg.Ttl = array[8];
 				testSeg.TsBroken = flag;
 				testSeg.IpSumOk = Checksum16(array, 0, ipHdr) == 0;
+				testSeg.BadSum = opts.BadSum;
+				testSeg.TcpSumOk = TcpChecksumOk(array, ipHdr, num - ipHdr);
 				uint val;
 				testSeg.TsVal = (TryGetTsVal(array, ipHdr, hdrLen - ipHdr, out val) ? val : 0u);
 				testSeg.BuiltLen = num;
@@ -621,13 +698,13 @@ namespace Trickster
 				Buffer.BlockCopy(array, hdrLen, testSeg.Payload, 0, payload.Length);
 				_testSink.Add(testSeg);
 				Interlocked.Increment(ref _emitCount);
-				if (!breakTs)
+				if (!isFake)
 				{
 					Interlocked.Increment(ref _payloadEmits);
 				}
 				if (testSeg.IpSumOk)
 				{
-					if (breakTs)
+					if (flag)
 					{
 						return testSeg.TsVal != 0;
 					}
@@ -649,19 +726,74 @@ namespace Trickster
 			{
 				SetSendError("WinDivertSend (сегмент): код " + Marshal.GetLastWin32Error());
 			}
-			if (flag3 && flag)
+			if (flag3 && isFake)
 			{
 				Interlocked.Increment(ref Fakes);
+			}
+			if (flag3 && opts.BadSum)
+			{
+				Interlocked.Increment(ref _badsumFakes);
 			}
 			if (flag3)
 			{
 				Interlocked.Increment(ref _emitCount);
-				if (!flag)
+				if (!isFake)
 				{
 					Interlocked.Increment(ref _payloadEmits);
 				}
 			}
 			return flag3;
+		}
+
+		private static ushort TcpChecksumCalc(byte[] seg, int ipHdr, int tcpLen)
+		{
+			uint sum = 0u;
+			// ipHdr здесь — смещение TCP-заголовка (IP-заголовок всегда с нуля),
+			// поэтому адреса псевдозаголовка берём из IP-заголовка seg[12..19].
+			for (int i = 12; i < 20; i += 2)
+			{
+				sum += (uint)((seg[i] << 8) | seg[i + 1]);
+			}
+			sum += 6u;
+			sum += (uint)tcpLen;
+			int end = ipHdr + tcpLen;
+			int j = ipHdr;
+			for (; j + 1 < end; j += 2)
+			{
+				sum += (uint)((seg[j] << 8) | seg[j + 1]);
+			}
+			if (j < end)
+			{
+				sum += (uint)(seg[j] << 8);
+			}
+			while ((sum >> 16) != 0)
+			{
+				sum = (sum & 0xFFFF) + (sum >> 16);
+			}
+			return (ushort)(~sum);
+		}
+
+		private static bool FillTcpChecksum(byte[] seg, int ipHdr, int tcpLen)
+		{
+			if (seg == null || ipHdr < 20 || tcpLen < 20 || ipHdr + tcpLen > seg.Length)
+			{
+				return false;
+			}
+			seg[ipHdr + 16] = 0;
+			seg[ipHdr + 17] = 0;
+			ushort s = TcpChecksumCalc(seg, ipHdr, tcpLen);
+			seg[ipHdr + 16] = (byte)(s >> 8);
+			seg[ipHdr + 17] = (byte)s;
+			return true;
+		}
+
+		private static bool TcpChecksumOk(byte[] seg, int ipHdr, int tcpLen)
+		{
+			if (seg == null || ipHdr < 20 || tcpLen < 20 || ipHdr + tcpLen > seg.Length)
+			{
+				return false;
+			}
+			return TcpChecksumCalc(seg, ipHdr, tcpLen) == 0;
 		}
 
 		private static bool FillIpChecksum(byte[] seg, int ipHdr)

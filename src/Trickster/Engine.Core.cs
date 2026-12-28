@@ -43,6 +43,10 @@ namespace Trickster
 
 			public bool Md5;
 
+			public bool BadSum;
+
+			public bool TcpSumOk;
+
 			public int TcpHeaderLen;
 
 			public byte[] Raw;
@@ -94,7 +98,7 @@ namespace Trickster
 
 		private const int TrickHfsMid = 16;
 
-		private const int TrickMaxBuilt = 16;
+		internal const int TrickMaxBuilt = 16;
 
 		private const int BadSeqIncrement = -10000;
 
@@ -625,6 +629,7 @@ namespace Trickster
 				HandledHosts.Clear();
 				HandledAt.Clear();
 				RstSuppCount.Clear();
+				VoiceFlowHosts.Clear();
 			}
 			Interlocked.Exchange(ref _rstSuppressed, 0L);
 			Interlocked.Exchange(ref _rstSendFails, 0L);
@@ -658,7 +663,7 @@ namespace Trickster
 					_rstThread.Start();
 					if (Log != null)
 					{
-						Log(_rstDropMode ? "Трикстер: подавляю подброшенные RST — только свои потоки к целям, окно 30 с, лимит 3 на поток" : "Трикстер: слежу за RST — приём будет меняться, если соединение рвут");
+						Log(_rstDropMode ? "Трикстер: подавляю подброшенные RST — только свои потоки к целям, окно 30 с, лимит 3 на поток; для голосовых Discord-хостов — пока сервер шлёт данные (до 120 с), без лимита" : "Трикстер: слежу за RST — приём будет меняться, если соединение рвут");
 					}
 				}
 				else

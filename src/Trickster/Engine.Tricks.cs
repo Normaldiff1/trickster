@@ -45,6 +45,17 @@ namespace Trickster
 
 		private static readonly Dictionary<string, DateTime> FakeFailAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
 
+		// цепочка отказов хоста: какие приёмы уже пробовали с последнего успеха или смены сети,
+		// чтобы кандидат не возвращал пройденный приём (цикл 15 → 14 → 15 → …)
+		private sealed class FailChainState
+		{
+			public string Net;
+
+			public readonly HashSet<int> Tried = new HashSet<int>();
+		}
+
+		private static readonly Dictionary<string, FailChainState> FailChain = new Dictionary<string, FailChainState>(StringComparer.OrdinalIgnoreCase);
+
 		public static string LastFailure = "";
 
 		private static readonly object AppliedLock = new object();
@@ -279,14 +290,15 @@ namespace Trickster
 			if (t == 16)
 			{
 				return "hostfakesplit (середина хоста)";
-			}			if (t >= 100)
+			}
+			if (t >= 100)
 			{
 				CustomStrategy customStrategy = CustomStrategies.Get(t);
 				if (customStrategy == null)
 				{
 					return "своя #" + t;
 				}
-				return "своя #" + t + " (резать " + customStrategy.Cuts + ((customStrategy.Ovl > 0) ? (", ovl " + customStrategy.Ovl) : "") + (customStrategy.Reverse ? ", обратно" : "") + ")";
+				return "своя #" + t + " (резать " + customStrategy.Cuts + ((customStrategy.Ovl > 0) ? (", ovl " + customStrategy.Ovl) : "") + ((customStrategy.Ttl > 0) ? (", ttl " + customStrategy.Ttl) : "") + ((customStrategy.Fool != 0) ? (", fool " + customStrategy.Fool) : "") + (customStrategy.Reverse ? ", обратно" : "") + ")";
 			}
 			return "hostfakesplit";
 		}
@@ -294,6 +306,43 @@ namespace Trickster
 		public static CustomStrategy[] GenerateCustoms(int max)
 		{
 			return CustomStrategies.Generate(max).ToArray();
+		}
+
+		/// <summary>Только непроверенные свои стратегии — для разведки новых приёмов на хосте, который уже открывается.</summary>
+		public static CustomStrategy[] GenerateFreshCustoms(int max)
+		{
+			return CustomStrategies.Generate(max, true).ToArray();
+		}
+
+		/// <summary>Какие свои стратегии пробовать в фоновой разведке хоста. Готовый приём сработал — только
+		/// свежие формы (подтверждённые уже доказали себя). Ни один готовый не подошёл — сначала подтверждённые
+		/// свои (хост может открываться именно ими), затем свежие: готовые приёмы могли просто не подойти.
+		/// Записывать ли отказ проваленной формы — решает вызывающий: отказ значим только на доказанно
+		/// достижимом хосте (готовый приём сработал или подтверждённая своя прошла пробу).</summary>
+		public static CustomStrategy[] ShadowCandidates(bool builtInWorked, int max)
+		{
+			List<CustomStrategy> res = new List<CustomStrategy>();
+			if (!builtInWorked)
+			{
+				foreach (CustomStrategy v in GenerateCustoms(max))
+				{
+					if (v.Verified) res.Add(v);
+				}
+			}
+			res.AddRange(GenerateFreshCustoms(max));
+			return res.ToArray();
+		}
+
+		/// <summary>Подтверждённые свои стратегии для автоподбора (см. CustomStrategies.VerifiedIds).</summary>
+		public static int[] VerifiedCustomIds()
+		{
+			return CustomStrategies.VerifiedIds();
+		}
+
+		/// <summary>Свои-кандидаты автоподбора для хоста: подтверждённые на нём, затем на других хостах его семьи (см. CustomStrategies.AutoTuneCustomIds).</summary>
+		public static int[] AutoTuneCustomIds(string host)
+		{
+			return CustomStrategies.AutoTuneCustomIds(host);
 		}
 
 		public static string[] TrickSnapshot()
@@ -520,6 +569,7 @@ namespace Trickster
 				TrickStamp.Clear();
 				FailHosts.Clear();
 				FakeFailAt.Clear();
+				FailChain.Clear();
 				_tricksVersion++;
 			}
 			SaveTricks();
@@ -963,29 +1013,14 @@ namespace Trickster
 			return false;
 		}
 
-		// hostfakesplit (0) — по умолчанию для всех хостов, кроме голоса/демонстрации Discord (*.discord.media):
-		// для них оставлен прежний десинк 4 (multisplit+seqovl 681) из 2.30.12 — проверен живьём на RTC-сигналинге.
-		// ALT6/ALT12 (4/3) на обычных Discord-хостах проходят рукопожатие, но TSPU душит поток после заголовков
-		// (шлюз и апдейтер рвутся, тело ответа встаёт — 20.12.2026), а hostfakesplit держит поток. Порядок перебора тоже с 0.
+		// hostfakesplit (0) — приём по умолчанию для всех хостов, включая голос/демонстрацию Discord (*.discord.media).
+		// ALT6/ALT12 (4/3) на Discord-хостах проходят рукопожатие, но TSPU душит поток после заголовков:
+		// на discord.com это шлюз и апдейтер (20.12.2026), на голосовых finland*.discord.media — обрыв WebSocket
+		// 1006/4801 после READY (28.12.2026), а hostfakesplit держит поток. Порядок перебора тоже с 0.
+		// Голосовым хостам по-прежнему можно задать приём 1..6 вручную через VoiceTrick.
 		private static int DefaultTrickFor(string sni)
 		{
-			if (sni == null)
-			{
-				return 0;
-			}
-			if (!IsVoiceMediaHost(sni))
-			{
-				return 0;
-			}
-			if (_googlePattern != null && _googlePattern.Length > 0)
-			{
-				return 4;
-			}
-			if (_multiPattern != null && _multiPattern.Length > 0)
-			{
-				return 3;
-			}
-			return 1;
+			return 0;
 		}
 
 		private static void NoteClientHello(string sni, byte[] packet, int ipHdr, int tcpHdr, uint seq)
@@ -1085,6 +1120,26 @@ namespace Trickster
 			return (now - stamp).TotalMinutes >= (double)minutes;
 		}
 
+		private static int NextUntriedTrick(int cur, bool failedAtFakeBefore, bool hasMultiPattern, bool hasGooglePattern, int[] tried)
+		{
+			int num = cur;
+			for (int i = 0; i < 32; i++)
+			{
+				int next = NextTrickAfterFail(num, (num == cur) ? failedAtFakeBefore : false, hasMultiPattern, hasGooglePattern);
+				// «остаться на текущем» — это не переход, пройденным приём не считается
+				if (next == num)
+				{
+					return next;
+				}
+				if (next == 2 || Array.IndexOf(tried, next) < 0)
+				{
+					return next;
+				}
+				num = next;
+			}
+			return 2;
+		}
+
 		private static void Failover(string sni)
 		{
 			if (IsVoiceMediaHost(sni))
@@ -1125,19 +1180,49 @@ namespace Trickster
 				}
 			}
 			bool hasMultiPattern = _multiPattern != null && _multiPattern.Length > 0;
-			int num2 = NextTrickAfterFail(num, failedAtFakeBefore, hasMultiPattern, _googlePattern != null && _googlePattern.Length > 0);
-			int num3 = CandidateAfterFail(sni, num);
+			int[] tried;
+			lock (Sync)
+			{
+				if (FailChain.Count > 512)
+				{
+					FailChain.Clear();
+				}
+				FailChainState chain;
+				if (!FailChain.TryGetValue(sni, out chain) || !string.Equals(chain.Net, localNet, StringComparison.Ordinal))
+				{
+					chain = new FailChainState();
+					chain.Net = localNet;
+					FailChain[sni] = chain;
+				}
+				chain.Tried.Add(num);
+				tried = new int[chain.Tried.Count];
+				chain.Tried.CopyTo(tried);
+			}
+			int num2 = NextUntriedTrick(num, failedAtFakeBefore, hasMultiPattern, _googlePattern != null && _googlePattern.Length > 0, tried);
+			int num3 = CandidateAfterFail(sni, num, tried);
 			int waveTrick = WaveTrick(num);
-			if (waveTrick != num)
+			if (waveTrick != num && Array.IndexOf(tried, waveTrick) < 0)
 			{
 				num2 = waveTrick;
 			}
-			if (num2 == 2 && num3 >= 0)
+			// подтверждённая на этом хосте в этой сети своя стратегия — раньше оставшихся
+			// встроенных приёмов и раньше волны: она уже проверена здесь, а не гипотеза;
+			// действует и при num2 == 2 (встроенные исчерпаны или fake не помог дважды)
+			int preferredOwn = PreferredOwnCandidate(sni, num, tried);
+			if (preferredOwn >= 0)
+			{
+				num2 = preferredOwn;
+			}
+			else if (num2 == 2 && num3 >= 0)
 			{
 				num2 = num3;
 			}
 			if (num2 == 2)
 			{
+				lock (Sync)
+				{
+					FailChain.Remove(sni);
+				}
 				if (flag)
 				{
 					LastFailure = sni;
@@ -1163,15 +1248,78 @@ namespace Trickster
 				num2 = num3;
 			}
 			string text = TrickName(num);
-			if (CommitLearn(sni, num2, localNet) && Log != null)
+			if (CommitLearn(sni, num2, localNet))
 			{
-				Log("Трикстер: " + sni + " не пробилось " + text + " → переключаюсь на " + TrickName(num2) + " (запомнил за хостом)");
+				lock (Sync)
+				{
+					FailChainState done;
+					if (FailChain.TryGetValue(sni, out done))
+					{
+						done.Tried.Add(num2);
+					}
+				}
+				if (Log != null)
+				{
+					Log("Трикстер: " + sni + " не пробилось " + text + " → переключаюсь на " + TrickName(num2) + " (запомнил за хостом)");
+				}
 			}
 		}
 
 		internal static bool CommitLearnForTest(string sni, int trick, string net)
 		{
 			return CommitLearn(sni, trick, net);
+		}
+
+		/// <summary>Подтвердить активную свою стратегию (id &gt;= 100) после двух успешных фоновых проб:
+		/// тот же SetResult, что и в основном цикле своих стратегий. Для встроенных приёмов (id &lt; 100)
+		/// подтверждать нечего — true. Сеть должна совпадать с той, для которой шла проба, а версия сети
+		/// проверяется внутри SetResult. Вынесено из ShadowLearnTick, чтобы проверялось selftest'ом.</summary>
+		internal static bool ConfirmOwnForHost(int id, string host, string netAtStart, int netVer)
+		{
+			if (id < 100)
+			{
+				return true;
+			}
+			if (!string.Equals(LocalNet, netAtStart, StringComparison.Ordinal))
+			{
+				return false;
+			}
+			if (!CustomStrategies.SetResult(id, host, true, netVer))
+			{
+				return false;
+			}
+			// успех снимает прежние отметки отказа в этой сети и на этом хосте (ревью DeepSeek 28.12.2026):
+			// иначе Verified=true, но IsVerifiedUsable/CurrentUsable/AutoTuneCustomIds стратегию не видят.
+			// Если снять отметки не удалось (не записался tried), успехом не считаем (NIT DeepSeek): запись
+			// подтверждена, но для пула стратегия по-прежнему непригодна — пусть фон скажет об ошибке.
+			return CustomStrategies.ClearFailMarks(id, host, netAtStart);
+		}
+
+		/// <summary>Итог проверки текущего приёма в фоновом проходе (ShadowLearnTick): после двух успешных
+		/// проб found = current; активная своя (id &gt;= 100) подтверждается (ConfirmOwnForHost), при сбое
+		/// found сбрасывается, customId не выставляется. status: 0 — штатно; 1 — сеть сменилась, проход
+		/// прервать (return); 2 — сеть сменилась, результат не записан (warn); 3 — сохранить не удалось
+		/// (warn). Вынесено из ShadowLearnTick, чтобы проверялось selftest'ом (ревью DeepSeek 28.12.2026).</summary>
+		internal static int ResolveCurrentProbe(int current, string host, string netAtStart, int netVer, out int customId, out int found)
+		{
+			customId = -1;
+			found = current;
+			if (current < 100)
+			{
+				return 0;
+			}
+			if (!string.Equals(LocalNet, netAtStart, StringComparison.Ordinal))
+			{
+				found = -1;
+				return 1;
+			}
+			if (ConfirmOwnForHost(current, host, netAtStart, netVer))
+			{
+				customId = current;
+				return 0;
+			}
+			found = -1;
+			return NetVersion != netVer ? 2 : 3;
 		}
 
 		internal static void FlushTricksForTest()
@@ -1200,23 +1348,90 @@ namespace Trickster
 			return true;
 		}
 
-		private static int CandidateAfterFail(string sni, int cur)
+		private static int CandidateAfterFail(string sni, int cur, int[] tried = null)
 		{
 			try
 			{
 				int[] array = ShadowLearn.CandidatesFor(sni, LocalNet);
 				foreach (int num in array)
 				{
-					if (num != cur)
+					if (num != cur && (tried == null || Array.IndexOf(tried, num) < 0))
 					{
 						if (num >= 0 && num <= 6)
 						{
 							return num;
 						}
-						if (num >= 100 && CustomStrategies.Exists(num))
+						// расширенные приёмы 13..15 (есть и в обычном пути ApplySni, и в склейке ClientHello) —
+						// только при «Все режимы»: иначе NormalizeTrick сведёт их к fake;
+						// 8..11 и 16 кандидатами не берутся, 12 — экспериментальный sabotage
+						if (num >= 13 && num <= 15 && AllModesEnabled)
 						{
 							return num;
 						}
+						if (num >= 100)
+						{
+							CustomStrategy own = CustomStrategies.Get(num);
+							if (own != null && !CustomStrategies.IsFailed(own.Signature))
+							{
+								return num;
+							}
+						}
+					}
+				}
+				// своих кандидатов у хоста нет или они исчерпаны (edge-хосты googlevideo.com и т.п.) —
+				// после встроенных приёмов пробуем подтверждённые свои стратегии того же базового домена
+				int[] family = CustomStrategies.VerifiedFamilyIds(sni);
+				foreach (int num in family)
+				{
+					if (num == cur || (tried != null && Array.IndexOf(tried, num) >= 0))
+					{
+						continue;
+					}
+					if (CustomStrategies.IsVerifiedUsable(num))
+					{
+						return num;
+					}
+				}
+			}
+			catch
+			{
+			}
+			return -1;
+		}
+
+		/// <summary>Подтверждённая своя стратегия для хоста в этой сети — для отката раньше
+		/// оставшихся встроенных приёмов. Сначала по всему списку кандидатов сети: встроенный или
+		/// непроверенный кандидат, стоящий первым, не должен прятать подтверждённую свою. Если
+		/// кандидата-своей в сети нет (фоновая проба подтверждённые формы не проверяет, а в новой
+		/// сети запись ещё не сделана) — по подтверждённым своим для хоста и его семьи
+		/// (AutoTuneCustomIds): иначе Failover шёл бы по цепочке встроенных приёмов, хотя своя
+		/// для этого хоста уже подтверждена.</summary>
+		private static int PreferredOwnCandidate(string sni, int cur, int[] tried)
+		{
+			try
+			{
+				int[] array = ShadowLearn.CandidatesFor(sni, LocalNet);
+				foreach (int num in array)
+				{
+					if (num < 100 || num == cur || (tried != null && Array.IndexOf(tried, num) >= 0))
+					{
+						continue;
+					}
+					if (CustomStrategies.IsVerifiedUsable(num))
+					{
+						return num;
+					}
+				}
+				int[] own = CustomStrategies.AutoTuneCustomIds(sni);
+				foreach (int num2 in own)
+				{
+					if (num2 == cur || (tried != null && Array.IndexOf(tried, num2) >= 0))
+					{
+						continue;
+					}
+					if (CustomStrategies.IsVerifiedUsable(num2))
+					{
+						return num2;
 					}
 				}
 			}
@@ -1267,6 +1482,7 @@ namespace Trickster
 				TrickStamp["nh|" + text] = DateTime.Now;
 				NetHostKnown.Add(host);
 				TrickStamp["host|" + host] = DateTime.Now;
+				FailChain.Remove(host);
 			}
 			if (!SaveTricks())
 			{

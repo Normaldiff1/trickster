@@ -422,6 +422,27 @@ namespace Trickster
 						HandledHosts.Remove(item7);
 					}
 				}
+				// Голосовые потоки без приёма (gateway.discord.gg): запись живёт, пока сервер шлёт данные,
+				// и не меньше 120 с с момента записи.
+				List<string> listVoiceGone = null;
+				foreach (KeyValuePair<string, VoiceFlowNote> itemV in VoiceFlowHosts)
+				{
+					if ((now - itemV.Value.At).TotalSeconds > 120.0 && !RespAlive(itemV.Key, now))
+					{
+						if (listVoiceGone == null)
+						{
+							listVoiceGone = new List<string>();
+						}
+						listVoiceGone.Add(itemV.Key);
+					}
+				}
+				if (listVoiceGone != null)
+				{
+					foreach (string itemV2 in listVoiceGone)
+					{
+						VoiceFlowHosts.Remove(itemV2);
+					}
+				}
 				foreach (KeyValuePair<string, DateTime> item3 in RespLast)
 				{
 					if ((now - item3.Value).TotalSeconds > 120.0)

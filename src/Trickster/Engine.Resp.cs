@@ -243,6 +243,15 @@ namespace Trickster
 						}
 						RespBytes[text] = value + num5;
 						RespLast[text] = DateTime.UtcNow;
+						if (num5 > 0)
+						{
+							// сервер ответил по обработанному потоку — приём сработал, цепочка отказов хоста начинается заново
+							string okHost;
+							if (HandledHosts.TryGetValue(text, out okHost) && okHost != null && okHost.Length > 0)
+							{
+								FailChain.Remove(okHost);
+							}
+						}
 						if (!RespWant.ContainsKey(text))
 						{
 							byte[] value2;

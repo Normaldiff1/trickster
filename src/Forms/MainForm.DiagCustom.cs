@@ -173,6 +173,30 @@ namespace Trickster
                 if (HotspotSpeedText(0) != "" || HotspotSpeedText(1023) != "" || HotspotSpeedText(1024) != "1 КБ/с"
                     || HotspotSpeedText(1048576) != "1,0 МБ/с" || HotspotSpeedText(1572864) != "1,5 МБ/с")
                     return "feature-ui: FAIL hotspot speed text";
+                if (!ProbeTrickOk("HTTP/1.1 301 Moved Permanently\r\nLocation: https://www.youtube.com/\r\n\r\n", 1024))
+                    return "feature-ui: FAIL probe redirect";
+                if (ProbeTrickOk("HTTP/1.1 301 Moved Permanently\r\nContent-Length: 0\r\n\r\n", 1024))
+                    return "feature-ui: FAIL probe redirect no location";
+                if (ProbeTrickOk("HTTP/1.1 200 OK\r\n\r\n" + new string('x', 1023), 1024))
+                    return "feature-ui: FAIL probe short body";
+                if (!ProbeTrickOk("HTTP/1.1 200 OK\r\n\r\n" + new string('x', 1024), 1024))
+                    return "feature-ui: FAIL probe body ok";
+                if (ProbeTrickOk("", 1024) || ProbeTrickOk(null, 1024))
+                    return "feature-ui: FAIL probe empty";
+                if (!ProbeTrickOk("HTTP/1.1 302 Found\r\nlocation: https://www.youtube.com/\r\n\r\n", 1024)
+                    || !ProbeTrickOk("HTTP/1.1 307 Temporary Redirect\r\nContent-Length: 0\r\nLocation: /watch\r\n\r\n", 1024))
+                    return "feature-ui: FAIL probe redirect variants";
+                if (ProbeTrickOk("HTTP/1.1 304 Not Modified\r\nLocation: https://www.youtube.com/\r\n\r\n", 1024)
+                    || ProbeTrickOk("HTTP/1.1 399 Custom\r\nLocation: https://www.youtube.com/\r\n\r\n", 1024)
+                    || ProbeTrickOk("HTTP/1.1 301 Moved Permanently\r\nLocation:   \r\n\r\n", 1024)
+                    || ProbeTrickOk("HTTP/1.1 301 Moved Permanently\r\nX-Location: https://www.youtube.com/\r\n\r\n", 1024)
+                    || ProbeTrickOk("HTTP/1.1 301 Moved Permanently\r\n\r\nLocation: https://www.youtube.com/", 1024))
+                    return "feature-ui: FAIL probe redirect strict";
+                if (string.Join(",", BuildAutoTuneCandidates(false, new int[] { 100, 102 })) != "3,0,1,4,5,6,100,102,2")
+                    return "feature-ui: FAIL autotune candidates";
+                if (string.Join(",", BuildAutoTuneCandidates(true, null)) != "0,4,3,1,5,6,2"
+                    || string.Join(",", BuildAutoTuneCandidates(true, new int[0])) != "0,4,3,1,5,6,2")
+                    return "feature-ui: FAIL autotune discord candidates";
                 using (ToggleSwitch tgTest = new ToggleSwitch())
                 {
                     if ((tgTest.AccessibilityObject.State & AccessibleStates.Checked) != 0) return "feature-ui: FAIL toggle accessible off";
@@ -254,6 +278,22 @@ namespace Trickster
                     if (sbTest.Value != 20 || rv.Value != 20) return "feature-ui: FAIL slider uia max";
                     rv.SetValue(0);
                     if (sbTest.Value != 0 || sbTest.AccessibilityObject.Value != "по умолчанию") return "feature-ui: FAIL slider uia zero";
+                }
+                using (SliderBar slRepeat = new SliderBar { Caption = "Повторы имитаций движка", Min = 0, Max = 20, Step = 1, Suffix = "", ZeroText = "по умолчанию" })
+                {
+                    // ползунок «Повторы имитаций движка» должен читать своё значение (раньше обработчик брал устаревший _repeatOverride)
+                    int repeatOverride = 0;
+                    slRepeat.ValueChanged += delegate { repeatOverride = RepeatFromSlider(slRepeat); };
+                    slRepeat.Value = 5;
+                    if (repeatOverride != 5) return "feature-ui: FAIL repeat slider read";
+                    slRepeat.Value = 0;
+                    if (repeatOverride != 0) return "feature-ui: FAIL repeat slider zero";
+                }
+                using (SliderBar slClamp = new SliderBar { Min = -50, Max = 50, Step = 1, Value = -3 })
+                {
+                    if (RepeatFromSlider(slClamp) != 0) return "feature-ui: FAIL repeat slider clamp low";
+                    slClamp.Value = 25;
+                    if (RepeatFromSlider(slClamp) != 20) return "feature-ui: FAIL repeat slider clamp high";
                 }
                 using (StrategyChip scTest = new StrategyChip(new Strategy { Name = "Тест" }))
                 {
