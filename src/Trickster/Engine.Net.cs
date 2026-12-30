@@ -71,9 +71,9 @@ namespace Trickster
 		{
 			get
 			{
-				lock (Sync)
+				lock (StrategyState.Gate)
 				{
-					return TrickByNetHost.Count;
+					return StrategyState.TrickByNetHost.Count;
 				}
 			}
 		}

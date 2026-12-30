@@ -420,6 +420,7 @@ namespace Trickster
 					foreach (string item7 in listGone)
 					{
 						HandledHosts.Remove(item7);
+						HandledTrick.Remove(item7);
 					}
 				}
 				// Голосовые потоки без приёма (gateway.discord.gg): запись живёт, пока сервер шлёт данные,
@@ -460,8 +461,6 @@ namespace Trickster
 					{
 						RespLast.Remove(item4);
 						RespBytes.Remove(item4);
-						RespWant.Remove(item4);
-						RespHead.Remove(item4);
 					}
 				}
 			}
@@ -516,6 +515,8 @@ namespace Trickster
 				{
 					HandledHosts[key] = host;
 					HandledAt[key] = DateTime.UtcNow;
+					HandledTrick[key] = TrickOrDefault(host);
+					AckWatchOnHandled(key);
 					Interlocked.Increment(ref _diagHandledStreams);
 					string text = ReverseFlowKeyOf(key);
 					if (text != null)
@@ -527,6 +528,9 @@ namespace Trickster
 				else
 				{
 					HandledHosts.Remove(key);
+					HandledTrick.Remove(key);
+					HandledAt.Remove(key);
+					AckWatchOnHandled(key);
 				}
 			}
 		}

@@ -58,6 +58,12 @@ namespace Trickster
 			int num = 0;
 			lock (WaveLock)
 			{
+				// массовый затык (сеть моргнула) — не копим отказы в волну; проверка под тем же замком,
+				// что и ClearWaveFails в StallBurstBatch (MINOR DeepSeek 29.12.2026)
+				if (StallBurstActive(DateTime.UtcNow.Ticks))
+				{
+					return;
+				}
 				DateTime now = DateTime.Now;
 				WaveFails[host] = now;
 				List<string> list = null;
@@ -109,6 +115,16 @@ namespace Trickster
 				_waveUntil = DateTime.MinValue;
 				_waveFamily = -1;
 				_waveCount = 0;
+			}
+			StallBurstReset();
+		}
+
+		// массовый затык: уже накопленные отказы за минуту больше не считаем волной
+		internal static void ClearWaveFails()
+		{
+			lock (WaveLock)
+			{
+				WaveFails.Clear();
 			}
 		}
 

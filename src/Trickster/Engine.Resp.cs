@@ -35,10 +35,6 @@ namespace Trickster
 
 		private static readonly Dictionary<string, long> RespBytes = new Dictionary<string, long>(StringComparer.Ordinal);
 
-		private static readonly Dictionary<string, byte[]> RespHead = new Dictionary<string, byte[]>(StringComparer.Ordinal);
-
-		private static readonly Dictionary<string, long> RespWant = new Dictionary<string, long>(StringComparer.Ordinal);
-
 		private static readonly Dictionary<string, DateTime> RespLast = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
 		private static readonly Dictionary<string, int> StallCount = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
@@ -236,6 +232,7 @@ namespace Trickster
 					}
 					lock (Sync)
 					{
+						long nowTicks = DateTime.UtcNow.Ticks;
 						long value;
 						if (!RespBytes.TryGetValue(text, out value))
 						{
@@ -243,35 +240,37 @@ namespace Trickster
 						}
 						RespBytes[text] = value + num5;
 						RespLast[text] = DateTime.UtcNow;
-						if (num5 > 0)
+						// Этап 4 (2.31.8): TTFB учится по первому ответу сервера независимо от StreamConfirm
+						if (AckWatchOn && AckWatchAvailable && num5 > 0)
 						{
-							// сервер ответил по обработанному потоку — приём сработал, цепочка отказов хоста начинается заново
+							string ttfHost;
+							if (HandledHosts.TryGetValue(text, out ttfHost) && ttfHost != null && ttfHost.Length > 0)
+							{
+								AckWatchServerData(text, ttfHost, (array[num + 2] << 8) | array[num + 3], nowTicks);
+							}
+						}
+						// Этап 2 (2.31.5): успех — пошедший поток, а не первый байт сервера.
+						// Заголовок ответа и Content-Length разбирает сам поток (StreamFlow): на keep-alive
+						// у каждого ответа свой заголовок и своя длина, а не общие на 4-tuple (MINOR DeepSeek 29.12.2026).
+						if (StreamConfirmOn)
+						{
+							uint srvSeq = (uint)((array[num + 4] << 24) | (array[num + 5] << 16) | (array[num + 6] << 8) | array[num + 7]);
+							StreamServer(text, array, num3, num5, (array[num + 13] & 1) != 0, (array[num + 2] << 8) | array[num + 3], srvSeq, nowTicks);
+						}
+						else if (num5 > 0)
+						{
+							// StreamConfirm=0 — прежнее поведение: сервер ответил по обработанному потоку, цепочка отказов начинается заново
 							string okHost;
 							if (HandledHosts.TryGetValue(text, out okHost) && okHost != null && okHost.Length > 0)
 							{
-								FailChain.Remove(okHost);
+								StrategyState.RemoveFailChain(okHost);
 							}
 						}
-						if (!RespWant.ContainsKey(text))
+						// Этап 4 (2.31.8): ACK сервера подтверждает данные клиента (быстрый сигнал отказа)
+						if (AckWatchOn)
 						{
-							byte[] value2;
-							if (!RespHead.TryGetValue(text, out value2))
-							{
-								value2 = new byte[2048];
-								RespHead[text] = value2;
-							}
-							int num6 = (int)((value < 2048) ? value : 2048);
-							int num7 = 2048 - num6;
-							if (num7 > 0)
-							{
-								int count = ((num5 < num7) ? num5 : num7);
-								Buffer.BlockCopy(array, num3, value2, num6, count);
-							}
-							long want;
-							if (TryParseContentLength(value2, Math.Min(2048, (int)(value + num5)), out want) && want > 0)
-							{
-								RespWant[text] = want;
-							}
+							uint srvAck = (uint)((array[num + 8] << 24) | (array[num + 9] << 16) | (array[num + 10] << 8) | array[num + 11]);
+							AckWatchServerAck(text, srvAck, nowTicks);
 						}
 					}
 				}
@@ -343,65 +342,89 @@ namespace Trickster
 						continue;
 					}
 					DateTime utcNow = DateTime.UtcNow;
+					long nowTicks = utcNow.Ticks;
 					List<string> list = null;
+					List<StreamStall> stalls = null;
+					List<AckStall> ackStalls = null;
 					lock (Sync)
 					{
-						foreach (KeyValuePair<string, string> handledHost in HandledHosts)
+						// прежний счётчик «ответ встал после приёма» (диагностика, приём не меняет) — теперь по потокам:
+						// ждём длину ответа (Content-Length) и видим, что она не набрана; пороги те же
+						foreach (KeyValuePair<string, StreamFlow> item in StreamFlows)
 						{
-							DateTime value;
-							long value2;
-							long value3;
-							DateTime value4;
-							if (HandledAt.TryGetValue(handledHost.Key, out value) && !((utcNow - value).TotalSeconds > 8.0) && RespWant.TryGetValue(handledHost.Key, out value2) && value2 > 0 && RespBytes.TryGetValue(handledHost.Key, out value3) && value3 < value2 && RespLast.TryGetValue(handledHost.Key, out value4) && !((utcNow - value4).TotalSeconds < 2.5) && TrickOrDefault(handledHost.Value) == 0)
+							StreamFlow fl = item.Value;
+							if (fl.Want > 0 && fl.Bytes < fl.Want && nowTicks - fl.LastTicks >= 25000000L && nowTicks - fl.FirstTicks <= 80000000L && TrickOrDefault(fl.Host) == 0)
 							{
 								if (list == null)
 								{
 									list = new List<string>();
 								}
-								list.Add(handledHost.Value);
+								list.Add(fl.Host);
 							}
 						}
+						stalls = StreamTick(nowTicks);
+						ackStalls = AckWatchTick(nowTicks);
 					}
-					if (list == null)
+					if (list != null)
 					{
-						continue;
-					}
-					foreach (string item in list)
-					{
-						bool flag;
-						lock (Sync)
+						foreach (string item in list)
 						{
-							DateTime value5;
-							int value6;
-							if (!StallAt.TryGetValue(item, out value5) || (DateTime.UtcNow - value5).TotalSeconds > 600.0)
+							bool flag;
+							lock (Sync)
 							{
-								value6 = 0;
+								DateTime value5;
+								int value6;
+								if (!StallAt.TryGetValue(item, out value5) || (DateTime.UtcNow - value5).TotalSeconds > 600.0)
+								{
+									value6 = 0;
+								}
+								else if (!StallCount.TryGetValue(item, out value6))
+								{
+									value6 = 0;
+								}
+								value6++;
+								StallCount[item] = value6;
+								StallAt[item] = DateTime.UtcNow;
+								if (StallCount.Count > 512)
+								{
+									StallCount.Clear();
+									StallAt.Clear();
+								}
+								flag = value6 >= 2;
+								if (flag)
+								{
+									StallCount.Remove(item);
+									StallAt.Remove(item);
+								}
 							}
-							else if (!StallCount.TryGetValue(item, out value6))
-							{
-								value6 = 0;
-							}
-							value6++;
-							StallCount[item] = value6;
-							StallAt[item] = DateTime.UtcNow;
-							if (StallCount.Count > 512)
-							{
-								StallCount.Clear();
-								StallAt.Clear();
-							}
-							flag = value6 >= 2;
 							if (flag)
 							{
-								StallCount.Remove(item);
-								StallAt.Remove(item);
+								Interlocked.Increment(ref _diagHttpStalls);
+								if (Log != null)
+								{
+									Log("Трикстер: " + item + " — похоже, ответ встал после приёма (проверь приём вручную)");
+								}
 							}
 						}
-						if (flag)
+					}
+					if (stalls != null || ackStalls != null)
+					{
+						// затыки сразу на нескольких хостах — это сбой сети, а не отказ приёма: пачку не применяем
+						if (!StallBurstBatch(stalls, ackStalls, nowTicks))
 						{
-							Interlocked.Increment(ref _diagHttpStalls);
-							if (Log != null)
+							if (stalls != null)
 							{
-								Log("Трикстер: " + item + " — похоже, ответ встал после приёма (проверь приём вручную)");
+								foreach (StreamStall st in stalls)
+								{
+									StreamApplyStall(st);
+								}
+							}
+							if (ackStalls != null)
+							{
+								foreach (AckStall ackSt in ackStalls)
+								{
+									AckApplyStall(ackSt);
+								}
 							}
 						}
 					}

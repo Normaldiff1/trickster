@@ -41,21 +41,6 @@ namespace Trickster
 
 		private static long _failures;
 
-		private static readonly HashSet<string> FailHosts = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-		private static readonly Dictionary<string, DateTime> FakeFailAt = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-
-		// цепочка отказов хоста: какие приёмы уже пробовали с последнего успеха или смены сети,
-		// чтобы кандидат не возвращал пройденный приём (цикл 15 → 14 → 15 → …)
-		private sealed class FailChainState
-		{
-			public string Net;
-
-			public readonly HashSet<int> Tried = new HashSet<int>();
-		}
-
-		private static readonly Dictionary<string, FailChainState> FailChain = new Dictionary<string, FailChainState>(StringComparer.OrdinalIgnoreCase);
-
 		public static string LastFailure = "";
 
 		private static readonly object AppliedLock = new object();
@@ -81,18 +66,6 @@ namespace Trickster
 		private static int _probeExPort;
 
 		private static DateTime _probeExUntil = DateTime.MinValue;
-
-		private static volatile bool TricksDirty;
-
-		private static int _tricksVersion;
-
-		private static string TricksPath
-		{
-			get
-			{
-				return Path.Combine(StoreDir, "engine-tricks.txt");
-			}
-		}
 
 		public static int AppliedVersionNow
 		{
@@ -131,7 +104,7 @@ namespace Trickster
 		{
 			get
 			{
-				return TricksPath;
+				return StrategyState.TricksPath;
 			}
 		}
 
@@ -225,7 +198,7 @@ namespace Trickster
 			return (packet[tcpOff] << 8) | packet[tcpOff + 1];
 		}
 
-		public static string TrickName(int t)
+		internal static string TrickName(int t)
 		{
 			if (t == 1)
 			{
@@ -354,23 +327,23 @@ namespace Trickster
 		public static string[] TrickSnapshot(bool includeZero)
 		{
 			List<string> list = new List<string>();
-			lock (Sync)
+			lock (StrategyState.Gate)
 			{
-				foreach (KeyValuePair<string, int> item in TrickByHost)
+				foreach (KeyValuePair<string, int> item in StrategyState.TrickByHost)
 				{
 					if (includeZero || item.Value != 0)
 					{
 						list.Add("приём: " + item.Key + " → " + TrickName(item.Value));
 					}
 				}
-				foreach (KeyValuePair<string, int> item2 in TrickByNet)
+				foreach (KeyValuePair<string, int> item2 in StrategyState.TrickByNet)
 				{
 					if (includeZero || item2.Value != 0)
 					{
 						list.Add("подсеть: " + item2.Key + " → " + TrickName(item2.Value));
 					}
 				}
-				foreach (KeyValuePair<string, int> item3 in TrickByNetHost)
+				foreach (KeyValuePair<string, int> item3 in StrategyState.TrickByNetHost)
 				{
 					list.Add("сеть+хост: " + item3.Key.Replace("|", " → ") + " = " + TrickName(item3.Value));
 				}
@@ -378,7 +351,7 @@ namespace Trickster
 			return list.ToArray();
 		}
 
-		private static bool IsDiscordFamily(string host)
+		internal static bool IsDiscordFamily(string host)
 		{
 			if (string.IsNullOrEmpty(host))
 			{
@@ -394,371 +367,74 @@ namespace Trickster
 
 		internal static void ReloadTricksForTest()
 		{
-			LoadTricks();
+			StrategyState.Load();
+			StrategyState.MigrateLegacy();
 		}
+
 
 		private static void LoadTricks()
 		{
-			lock (Sync)
-			{
-				TrickByHost.Clear();
-				TrickByNet.Clear();
-				TrickByNetHost.Clear();
-				NetHostKnown.Clear();
-				TrickStamp.Clear();
-			}
-			try
-			{
-				if (!File.Exists(TricksPath))
-				{
-					return;
-				}
-				int num = 0;
-				bool flag = false;
-				int num2 = 0;
-				string[] array = File.ReadAllLines(TricksPath);
-				foreach (string text in array)
-				{
-					string text2 = text.Trim();
-					if (text2.StartsWith("# epoch:"))
-					{
-						int result;
-						if (int.TryParse(text2.Substring(8).Trim(), out result))
-						{
-							num = result;
-						}
-					}
-					else
-					{
-						if (text2.Length == 0 || text2.StartsWith("#"))
-						{
-							continue;
-						}
-						string[] array2 = text2.Split('|');
-						if (array2[0] == "net-host")
-						{
-							if (array2.Length < 5 || array2[1].Length == 0 || array2[2].Length == 0)
-							{
-								continue;
-							}
-							if (!array2[1].StartsWith("v2:", StringComparison.Ordinal))
-							{
-								num2++;
-							}
-							else if (IsVoiceMediaHost(array2[2]))
-							{
-								flag = true;
-							}
-							else
-							{
-								int result2;
-								if (!int.TryParse(array2[3], out result2) || result2 < 0 || (result2 > TrickMaxBuilt && (result2 < 100 || !CustomStrategies.Exists(result2))))
-								{
-									continue;
-								}
-								if (num < TricksEpoch && IsDiscordFamily(array2[2]) && result2 != 0)
-								{
-									// старые записи Discord (эпоха < 3): прежний дефолт 4/3/1 и пробы без проверки тела — сбрасываем
-									flag = true;
-									continue;
-								}
-								DateTime result3 = DateTime.MinValue;
-								bool flag2 = DateTime.TryParse(array2[4], out result3);
-								if ((result2 == 2 && !flag2) || (flag2 && (DateTime.Now - result3).TotalDays > 7.0) || (result2 == 2 && flag2 && (DateTime.Now - result3).TotalHours > 6.0))
-								{
-									continue;
-								}
-								lock (Sync)
-								{
-									TrickByNetHost[array2[1] + "|" + array2[2]] = result2;
-									NetHostKnown.Add(array2[2]);
-									if (flag2)
-									{
-										TrickStamp["nh|" + array2[1] + "|" + array2[2]] = result3;
-									}
-								}
-							}
-						}
-						else
-						{
-							int result4;
-							if (array2.Length < 3 || !int.TryParse(array2[2], out result4) || result4 < 0 || (result4 > TrickMaxBuilt && (result4 < 100 || !CustomStrategies.Exists(result4))))
-							{
-								continue;
-							}
-							if (array2[0] == "host" && IsVoiceMediaHost(array2[1]))
-							{
-								flag = true;
-								continue;
-							}
-							if (num < TricksEpoch && array2[0] == "host" && IsDiscordFamily(array2[1]) && result4 != 0)
-							{
-								// старые записи Discord (эпоха < 3): прежний дефолт 4/3/1 и пробы без проверки тела — сбрасываем
-								flag = true;
-								continue;
-							}
-							DateTime result5 = DateTime.MinValue;
-							bool flag3 = array2.Length >= 4 && DateTime.TryParse(array2[3], out result5);
-							if ((result4 == 2 && flag3 && (DateTime.Now - result5).TotalHours > 6.0) || (result4 == 2 && !flag3) || (flag3 && (DateTime.Now - result5).TotalDays > 7.0))
-							{
-								continue;
-							}
-							if (num >= TricksEpoch - 1 || !(array2[0] == "host") || !IsDiscordFamily(array2[1]) || (result4 != 1 && result4 != 2))
-							{
-								lock (Sync)
-								{
-									if (array2[0] == "host" && array2[1].Length > 0)
-									{
-										TrickByHost[array2[1]] = result4;
-										if (flag3)
-										{
-											TrickStamp["host|" + array2[1]] = result5;
-										}
-									}
-									else if (array2[0] == "net" && array2[1].Length > 0)
-									{
-										TrickByNet[array2[1]] = result4;
-										if (flag3)
-										{
-											TrickStamp["net|" + array2[1]] = result5;
-										}
-									}
-								}
-							}
-							else
-							{
-								flag = true;
-							}
-						}
-					}
-				}
-				if (num < 2)
-				{
-					SaveTricks();
-				}
-				else if (flag)
-				{
-					SaveTricks();
-				}
-				if (num2 > 0)
-				{
-					LogFirst("matrix:legacy", " матрица сеть+хост: пропущено " + num2 + " записей старого формата (до 2.29.1) — приёмы переучим");
-				}
-			}
-			catch
-			{
-			}
-			lock (Sync)
-			{
-				RebuildKnownLocked();
-			}
+			StrategyState.Load();
+			StrategyState.MigrateLegacy();
 		}
 
 		/// <summary>Забыть выученные приёмы (по хостам, подсетям и сеть+хост), чтобы движок
 		/// подобрал их заново. Возвращает число удалённых записей.</summary>
 		internal static int ResetLearnedTricks()
 		{
-			int count;
-			lock (Sync)
-			{
-				count = TrickByHost.Count + TrickByNet.Count + TrickByNetHost.Count;
-				TrickByHost.Clear();
-				TrickByNet.Clear();
-				TrickByNetHost.Clear();
-				NetHostKnown.Clear();
-				TrickStamp.Clear();
-				FailHosts.Clear();
-				FakeFailAt.Clear();
-				FailChain.Clear();
-				_tricksVersion++;
-			}
-			SaveTricks();
+			int count = StrategyState.ResetLearnedTricks();
 			Log("Трикстер: выученные приёмы сброшены (" + count + " записей)");
 			return count;
 		}
 
 		private static void MarkTricksDirty()
 		{
-			lock (Sync)
-			{
-				TricksDirty = true;
-				_tricksVersion++;
-			}
+			StrategyState.MarkDirty();
 		}
 
 		public static void FlushTricksIfDirty()
 		{
-			if (TricksDirty)
-			{
-				SaveTricks();
-			}
+			StrategyState.FlushIfDirty();
 		}
 
 		private static bool SaveTricks()
 		{
-			lock (SaveSync)
-			{
-				try
-				{
-					Directory.CreateDirectory(StoreDir);
-					StringBuilder stringBuilder = new StringBuilder();
-					stringBuilder.AppendLine("# приём по хосту/подсети/сети+хосту: host|<sni>|… ; net|</24>|… ; net-host|<сеть>|<sni>|<приём>|<дата>");
-					stringBuilder.AppendLine("# epoch: " + TricksEpoch);
-					int tricksVersion;
-					lock (Sync)
-					{
-						tricksVersion = _tricksVersion;
-						foreach (KeyValuePair<string, int> item in TrickByHost)
-						{
-							stringBuilder.AppendLine("host|" + item.Key + "|" + item.Value + "|" + StampOf("host|" + item.Key));
-						}
-						foreach (KeyValuePair<string, int> item2 in TrickByNet)
-						{
-							stringBuilder.AppendLine("net|" + item2.Key + "|" + item2.Value + "|" + StampOf("net|" + item2.Key));
-						}
-						foreach (KeyValuePair<string, int> item3 in TrickByNetHost)
-						{
-							int num = item3.Key.IndexOf('|');
-							if (num > 0)
-							{
-								string text = item3.Key.Substring(0, num);
-								string text2 = item3.Key.Substring(num + 1);
-								if (text.Length != 0 && text2.Length != 0)
-								{
-									stringBuilder.AppendLine("net-host|" + text + "|" + text2 + "|" + item3.Value + "|" + StampOf("nh|" + item3.Key));
-								}
-							}
-						}
-					}
-					WriteTricksAtomic(TricksPath, stringBuilder.ToString());
-					lock (Sync)
-					{
-						if (_tricksVersion == tricksVersion)
-						{
-							TricksDirty = false;
-						}
-					}
-					return true;
-				}
-				catch
-				{
-					return false;
-				}
-			}
-		}
-
-		private static void WriteTricksAtomic(string path, string text)
-		{
-			string text2 = path + ".tmp";
-			File.WriteAllText(text2, text, new UTF8Encoding(false));
-			if (File.Exists(path))
-			{
-				string text3 = path + ".bak";
-				try
-				{
-					if (File.Exists(text3))
-					{
-						File.Delete(text3);
-					}
-				}
-				catch
-				{
-				}
-				File.Replace(text2, path, text3);
-			}
-			else
-			{
-				File.Move(text2, path);
-			}
+			return StrategyState.Save();
 		}
 
 		public static void ForgetHostTrick(string host)
 		{
-			if (string.IsNullOrEmpty(host))
-			{
-				return;
-			}
-			lock (Sync)
-			{
-				List<string> list = null;
-				foreach (KeyValuePair<string, int> item in TrickByNetHost)
-				{
-					int num = item.Key.IndexOf('|');
-					if (num >= 0 && string.Equals(HostOfKey(item.Key), host, StringComparison.OrdinalIgnoreCase))
-					{
-						if (list == null)
-						{
-							list = new List<string>();
-						}
-						list.Add(item.Key);
-					}
-				}
-				if (list != null)
-				{
-					foreach (string item2 in list)
-					{
-						TrickByNetHost.Remove(item2);
-						TrickStamp.Remove("nh|" + item2);
-					}
-				}
-				NetHostKnown.Remove(host);
-				TrickByHost.Remove(host);
-				TrickStamp.Remove("host|" + host);
-			}
-			SaveTricks();
+			StrategyState.ForgetHostTrick(host);
 		}
 
 		private static string EncField(string s)
 		{
-			if (string.IsNullOrEmpty(s))
-			{
-				return "";
-			}
-			return s.Replace("%", "%25").Replace("|", "%7C");
+			return StrategyState.EncField(s);
 		}
 
 		private static string DecField(string s)
 		{
-			if (string.IsNullOrEmpty(s))
-			{
-				return "";
-			}
-			return s.Replace("%7C", "|").Replace("%25", "%");
+			return StrategyState.DecField(s);
 		}
 
 		private static string NetHostKey(string net, string host)
 		{
-			return EncField(net ?? "") + "|" + EncField(host ?? "");
+			return StrategyState.NetHostKey(net, host);
 		}
 
 		private static string NetOfKey(string key)
 		{
-			int num = ((key == null) ? (-1) : key.IndexOf('|'));
-			if (num > 0)
-			{
-				return DecField(key.Substring(0, num));
-			}
-			return "";
+			return StrategyState.NetOfKey(key);
 		}
 
 		private static string HostOfKey(string key)
 		{
-			int num = ((key == null) ? (-1) : key.IndexOf('|'));
-			if (num >= 0)
-			{
-				return DecField(key.Substring(num + 1));
-			}
-			return key ?? "";
+			return StrategyState.HostOfKey(key);
 		}
 
 		private static string StampOf(string key)
 		{
-			DateTime value;
-			if (TrickStamp.TryGetValue(key, out value))
-			{
-				return value.ToString("yyyy-MM-dd HH:mm");
-			}
-			return DateTime.Now.ToString("yyyy-MM-dd HH:mm");
+			return StrategyState.StampOf(key);
 		}
 
 		private static int NormalizeTrick(int t)
@@ -786,38 +462,38 @@ namespace Trickster
 		{
 			string text = NetKey(packet, ipHdr);
 			bool flag = false;
-			lock (Sync)
+			lock (StrategyState.Gate)
 			{
-				string text2 = NetHostKey(LocalNet, sni ?? "");
+				string text2 = StrategyState.NetHostKey(LocalNet, sni ?? "");
 				int value;
-				if (sni != null && TrickByNetHost.TryGetValue(text2, out value))
+				if (sni != null && StrategyState.TrickByNetHost.TryGetValue(text2, out value))
 				{
-					if (!OffExpiredLocked("nh|" + text2, value))
+					if (!StrategyState.OffExpiredLocked("nh|" + text2, value))
 					{
 						return NormalizeTrick(value);
 					}
 					flag = true;
 				}
-				if (sni != null && NetHostKnown.Contains(sni))
+				if (sni != null && StrategyState.NetHostKnown.Contains(sni))
 				{
-					FakeFailAt.Remove(sni);
+					StrategyState.FakeFailAt.Remove(sni);
 					return NormalizeTrick(DefaultTrickFor(sni));
 				}
-				if (sni != null && TrickByHost.TryGetValue(sni, out value))
+				if (sni != null && StrategyState.TrickByHost.TryGetValue(sni, out value))
 				{
-					if (!OffExpiredLocked("host|" + sni, value))
+					if (!StrategyState.OffExpiredLocked("host|" + sni, value))
 					{
 						return NormalizeTrick(value);
 					}
 					flag = true;
 				}
-				if (!IsDiscordFamily(sni) && TrickByNet.TryGetValue(text, out value) && !OffExpiredLocked("net|" + text, value))
+				if (!IsDiscordFamily(sni) && StrategyState.TrickByNet.TryGetValue(text, out value) && !StrategyState.OffExpiredLocked("net|" + text, value))
 				{
 					return NormalizeTrick(value);
 				}
 				if (flag)
 				{
-					FakeFailAt.Remove(sni);
+					StrategyState.FakeFailAt.Remove(sni);
 				}
 			}
 			return NormalizeTrick(DefaultTrickFor(sni));
@@ -825,183 +501,17 @@ namespace Trickster
 
 		private static bool OffExpiredLocked(string stampKey, int t)
 		{
-			if (t != 2)
-			{
-				return false;
-			}
-			DateTime value;
-			if (!TrickStamp.TryGetValue(stampKey, out value))
-			{
-				return true;
-			}
-			return IsOffExpired(value, DateTime.Now, 30);
+			return StrategyState.OffExpiredLocked(stampKey, t);
 		}
 
 		public static void DropExpiredOff()
 		{
-			bool flag = false;
-			lock (Sync)
-			{
-				List<string> list = null;
-				foreach (KeyValuePair<string, int> item in TrickByHost)
-				{
-					if (item.Value == 2 && OffExpiredLocked("host|" + item.Key, item.Value))
-					{
-						if (list == null)
-						{
-							list = new List<string>();
-						}
-						list.Add(item.Key);
-					}
-				}
-				if (list != null)
-				{
-					foreach (string item2 in list)
-					{
-						TrickByHost.Remove(item2);
-						TrickStamp.Remove("host|" + item2);
-						FakeFailAt.Remove(item2);
-					}
-					flag = true;
-				}
-				List<string> list2 = null;
-				foreach (KeyValuePair<string, int> item3 in TrickByNetHost)
-				{
-					if (item3.Value == 2 && OffExpiredLocked("nh|" + item3.Key, item3.Value))
-					{
-						if (list2 == null)
-						{
-							list2 = new List<string>();
-						}
-						list2.Add(item3.Key);
-					}
-				}
-				if (list2 != null)
-				{
-					foreach (string item4 in list2)
-					{
-						TrickByNetHost.Remove(item4);
-						TrickStamp.Remove("nh|" + item4);
-					}
-					flag = true;
-				}
-				List<string> list3 = null;
-				foreach (KeyValuePair<string, int> item5 in TrickByNet)
-				{
-					if (item5.Value == 2 && OffExpiredLocked("net|" + item5.Key, item5.Value))
-					{
-						if (list3 == null)
-						{
-							list3 = new List<string>();
-						}
-						list3.Add(item5.Key);
-					}
-				}
-				if (list3 != null)
-				{
-					foreach (string item6 in list3)
-					{
-						TrickByNet.Remove(item6);
-						TrickStamp.Remove("net|" + item6);
-					}
-					flag = true;
-				}
-				if (flag)
-				{
-					RebuildKnownLocked();
-				}
-			}
-			if (flag)
-			{
-				SaveTricks();
-			}
+			StrategyState.DropExpiredOff();
 		}
 
 		public static int ClearOffRecords()
 		{
-			int num = 0;
-			bool flag = false;
-			lock (Sync)
-			{
-				List<string> list = null;
-				foreach (KeyValuePair<string, int> item in TrickByHost)
-				{
-					if (item.Value == 2)
-					{
-						if (list == null)
-						{
-							list = new List<string>();
-						}
-						list.Add(item.Key);
-					}
-				}
-				if (list != null)
-				{
-					foreach (string item2 in list)
-					{
-						TrickByHost.Remove(item2);
-						TrickStamp.Remove("host|" + item2);
-						FakeFailAt.Remove(item2);
-					}
-					num += list.Count;
-					flag = true;
-				}
-				List<string> list2 = null;
-				foreach (KeyValuePair<string, int> item3 in TrickByNetHost)
-				{
-					if (item3.Value == 2)
-					{
-						if (list2 == null)
-						{
-							list2 = new List<string>();
-						}
-						list2.Add(item3.Key);
-					}
-				}
-				if (list2 != null)
-				{
-					foreach (string item4 in list2)
-					{
-						item4.IndexOf('|');
-						FakeFailAt.Remove(HostOfKey(item4));
-						TrickByNetHost.Remove(item4);
-						TrickStamp.Remove("nh|" + item4);
-					}
-					num += list2.Count;
-					flag = true;
-				}
-				List<string> list3 = null;
-				foreach (KeyValuePair<string, int> item5 in TrickByNet)
-				{
-					if (item5.Value == 2)
-					{
-						if (list3 == null)
-						{
-							list3 = new List<string>();
-						}
-						list3.Add(item5.Key);
-					}
-				}
-				if (list3 != null)
-				{
-					foreach (string item6 in list3)
-					{
-						TrickByNet.Remove(item6);
-						TrickStamp.Remove("net|" + item6);
-					}
-					num += list3.Count;
-					flag = true;
-				}
-				if (flag)
-				{
-					RebuildKnownLocked();
-				}
-			}
-			if (flag)
-			{
-				SaveTricks();
-			}
-			return num;
+			return StrategyState.ClearOffRecords();
 		}
 
 		internal static bool IsCountedFailure(int cur, int next)
@@ -1142,57 +652,83 @@ namespace Trickster
 
 		private static void Failover(string sni)
 		{
+			Failover(sni, -1);
+		}
+
+		/// <summary>Сменить приём для хоста после отказа. expectedTrick &gt;= 0 — событие относится к этому
+		/// приёму: если хост уже переключился (RST, релей, другая проба, stall), возвращаем false и ничего
+		/// не меняем. Проверка ожидаемого приёма, изменение состояния и запись отказа идут под одним Gate
+		/// (MINOR Kimi 29.12.2026): событие от прежнего приёма не может сдвинуть уже новый приём.
+		/// Возвращает true, если событие обработано (приём был тот же, что ожидали).</summary>
+		private static bool Failover(string sni, int expectedTrick)
+		{
 			if (IsVoiceMediaHost(sni))
 			{
-				return;
+				return false;
 			}
-			NoteHostFail(sni);
-			string localNet = LocalNet;
-			if (localNet.Length == 0)
+			bool clearCh = false;
+			lock (StrategyState.Gate)
 			{
-				return;
-			}
-			int num = TrickOrDefault(sni, localNet);
-			if (num == 2)
-			{
-				return;
-			}
-			bool flag = false;
-			bool failedAtFakeBefore = false;
-			lock (Sync)
-			{
-				if (num == 1)
+				string localNet = LocalNet;
+				if (expectedTrick >= 0 && (localNet.Length == 0 || TrickOrDefault(sni, localNet) != expectedTrick))
 				{
-					if (FailHosts.Count > 255)
+					return false;
+				}
+				if (localNet.Length == 0)
+				{
+					return false;
+				}
+				int num = TrickOrDefault(sni, localNet);
+				if (expectedTrick >= 0 && num != expectedTrick)
+				{
+					return false;
+				}
+				if (num == 2)
+				{
+					return false;
+				}
+				// волну считаем только по выученным приёмам: отказ дефолтного hostfakesplit (на новом хосте или сразу
+				// после сброса выученного) говорит о сети/сервере, а не о том, что перестал работать выбранный приём
+				if (IsEstablishedTrick(sni, localNet, num))
+				{
+					NoteHostFail(sni);
+				}
+				bool flag = false;
+				bool failedAtFakeBefore = false;
+				lock (StrategyState.Gate)
+				{
+					if (num == 1)
+				{
+					if (StrategyState.FailHosts.Count > 255)
 					{
-						FailHosts.Clear();
-						FakeFailAt.Clear();
+						StrategyState.FailHosts.Clear();
+						StrategyState.FakeFailAt.Clear();
 					}
-					flag = FailHosts.Add(sni);
+					flag = StrategyState.FailHosts.Add(sni);
 					DateTime now = DateTime.Now;
 					DateTime value;
-					failedAtFakeBefore = IsSecondFakeFail(FakeFailAt.TryGetValue(sni, out value) ? new DateTime?(value) : ((DateTime?)null), now, 10);
-					FakeFailAt[sni] = now;
-					if (FakeFailAt.Count > 256)
+					failedAtFakeBefore = IsSecondFakeFail(StrategyState.FakeFailAt.TryGetValue(sni, out value) ? new DateTime?(value) : ((DateTime?)null), now, 10);
+					StrategyState.FakeFailAt[sni] = now;
+					if (StrategyState.FakeFailAt.Count > 256)
 					{
-						FakeFailAt.Clear();
+						StrategyState.FakeFailAt.Clear();
 					}
 				}
 			}
 			bool hasMultiPattern = _multiPattern != null && _multiPattern.Length > 0;
 			int[] tried;
-			lock (Sync)
+			lock (StrategyState.Gate)
 			{
-				if (FailChain.Count > 512)
+				if (StrategyState.FailChain.Count > 512)
 				{
-					FailChain.Clear();
+					StrategyState.FailChain.Clear();
 				}
-				FailChainState chain;
-				if (!FailChain.TryGetValue(sni, out chain) || !string.Equals(chain.Net, localNet, StringComparison.Ordinal))
+				StrategyState.FailChainState chain;
+				if (!StrategyState.FailChain.TryGetValue(sni, out chain) || !string.Equals(chain.Net, localNet, StringComparison.Ordinal))
 				{
-					chain = new FailChainState();
+					chain = new StrategyState.FailChainState();
 					chain.Net = localNet;
-					FailChain[sni] = chain;
+					StrategyState.FailChain[sni] = chain;
 				}
 				chain.Tried.Add(num);
 				tried = new int[chain.Tried.Count];
@@ -1219,50 +755,75 @@ namespace Trickster
 			}
 			if (num2 == 2)
 			{
-				lock (Sync)
+				lock (StrategyState.Gate)
 				{
-					FailChain.Remove(sni);
+					StrategyState.FailChain.Remove(sni);
 				}
 				if (flag)
 				{
 					LastFailure = sni;
 					Interlocked.Increment(ref _failures);
 				}
-				if (CommitLearn(sni, 2, localNet) && Log != null)
+				if (CommitLearnLocked(sni, 2, localNet))
 				{
-					Log("Трикстер: " + sni + " — fake не помог дважды, хост без обхода (" + 30 + " мин, потом проверю снова)");
+					clearCh = true;
+					if (Log != null)
+					{
+						Log("Трикстер: " + sni + " — fake не помог дважды, хост без обхода (" + 30 + " мин, потом проверю снова)");
+					}
 				}
-				return;
 			}
-			if (num2 == num)
+			else
 			{
-				if (IsCountedFailure(num, num2) && flag)
+				bool tryCommit = true;
+				if (num2 == num)
 				{
-					LastFailure = sni;
-					Interlocked.Increment(ref _failures);
+					if (IsCountedFailure(num, num2) && flag)
+					{
+						LastFailure = sni;
+						Interlocked.Increment(ref _failures);
+					}
+					if (num3 < 0)
+					{
+						tryCommit = false;
+					}
+					else
+					{
+						num2 = num3;
+					}
 				}
-				if (num3 < 0)
+				if (tryCommit)
 				{
-					return;
+					string text = TrickName(num);
+					if (CommitLearnLocked(sni, num2, localNet))
+					{
+						clearCh = true;
+						lock (StrategyState.Gate)
+						{
+							StrategyState.FailChainState done;
+							if (StrategyState.FailChain.TryGetValue(sni, out done))
+							{
+								done.Tried.Add(num2);
+							}
+						}
+						if (Log != null)
+						{
+							string metRating = StrategyMetrics.Describe(sni, num2);
+							Log("Трикстер: " + sni + " не пробилось " + text + " → переключаюсь на " + TrickName(num2) + " (запомнил за хостом)" + (metRating.Length > 0 ? ", рейтинг: " + metRating : ""));
+						}
+					}
 				}
-				num2 = num3;
 			}
-			string text = TrickName(num);
-			if (CommitLearn(sni, num2, localNet))
+			}
+			if (clearCh)
 			{
 				lock (Sync)
 				{
-					FailChainState done;
-					if (FailChain.TryGetValue(sni, out done))
-					{
-						done.Tried.Add(num2);
-					}
-				}
-				if (Log != null)
-				{
-					Log("Трикстер: " + sni + " не пробилось " + text + " → переключаюсь на " + TrickName(num2) + " (запомнил за хостом)");
+					ChSeen.Clear();
+					ChSeenAt.Clear();
 				}
 			}
+			return true;
 		}
 
 		internal static bool CommitLearnForTest(string sni, int trick, string net)
@@ -1329,22 +890,37 @@ namespace Trickster
 
 		private static bool CommitLearn(string sni, int trick, string expectedNet)
 		{
-			lock (Sync)
+			bool ok;
+			lock (StrategyState.Gate)
 			{
-				if (!string.Equals(LocalNet, expectedNet, StringComparison.Ordinal))
-				{
-					return false;
-				}
-				TrickByHost[sni] = trick;
-				NetHostKnown.Add(sni);
-				string text = NetHostKey(expectedNet, sni);
-				TrickByNetHost[text] = trick;
-				TrickStamp["nh|" + text] = DateTime.Now;
-				TrickStamp["host|" + sni] = DateTime.Now;
-				ChSeen.Clear();
-				ChSeenAt.Clear();
+				ok = CommitLearnLocked(sni, trick, expectedNet);
 			}
-			MarkTricksDirty();
+			if (ok)
+			{
+				lock (Sync)
+				{
+					ChSeen.Clear();
+					ChSeenAt.Clear();
+				}
+			}
+			return ok;
+		}
+
+		// вызывается под Gate; Sync (очистку ChSeen) берёт вызывающий после освобождения Gate:
+		// в RespLoop/RST порядок захвата Sync → Gate, поэтому Gate → Sync внутри Failover недопустим
+		private static bool CommitLearnLocked(string sni, int trick, string expectedNet)
+		{
+			if (!string.Equals(LocalNet, expectedNet, StringComparison.Ordinal))
+			{
+				return false;
+			}
+			StrategyState.TrickByHost[sni] = trick;
+			StrategyState.NetHostKnown.Add(sni);
+			string text = StrategyState.NetHostKey(expectedNet, sni);
+			StrategyState.TrickByNetHost[text] = trick;
+			StrategyState.TrickStamp["nh|" + text] = DateTime.Now;
+			StrategyState.TrickStamp["host|" + sni] = DateTime.Now;
+			StrategyState.MarkDirty();   // 2.31.1: под тем же Gate, что и изменение (иначе FlushAndLoad между ними потеряет запись)
 			return true;
 		}
 
@@ -1465,7 +1041,7 @@ namespace Trickster
 			{
 				return false;
 			}
-			lock (Sync)
+			lock (StrategyState.Gate)
 			{
 				string localNet = LocalNet;
 				if (expectedNet != null && !string.Equals(localNet, expectedNet, StringComparison.Ordinal))
@@ -1476,17 +1052,17 @@ namespace Trickster
 				{
 					return false;
 				}
-				TrickByHost[host] = trick;
-				string text = NetHostKey(localNet, host);
-				TrickByNetHost[text] = trick;
-				TrickStamp["nh|" + text] = DateTime.Now;
-				NetHostKnown.Add(host);
-				TrickStamp["host|" + host] = DateTime.Now;
-				FailChain.Remove(host);
-			}
-			if (!SaveTricks())
-			{
-				MarkTricksDirty();
+				StrategyState.TrickByHost[host] = trick;
+				string text = StrategyState.NetHostKey(localNet, host);
+				StrategyState.TrickByNetHost[text] = trick;
+				StrategyState.TrickStamp["nh|" + text] = DateTime.Now;
+				StrategyState.NetHostKnown.Add(host);
+				StrategyState.TrickStamp["host|" + host] = DateTime.Now;
+				StrategyState.FailChain.Remove(host);
+				if (!StrategyState.Save())   // 2.31.1: запись под тем же Gate, что и изменение
+				{
+					StrategyState.MarkDirty();
+				}
 			}
 			return true;
 		}
@@ -1506,41 +1082,33 @@ namespace Trickster
 			{
 				return false;
 			}
-			lock (Sync)
+			lock (StrategyState.Gate)
 			{
-				string text = NetHostKey(LocalNet, host);
+				string text = StrategyState.NetHostKey(LocalNet, host);
 				int value;
-				if (LocalNet.Length > 0 && TrickByNetHost.TryGetValue(text, out value))
+				if (LocalNet.Length > 0 && StrategyState.TrickByNetHost.TryGetValue(text, out value))
 				{
-					return value == 2 && !OffExpiredLocked("nh|" + text, value);
+					return value == 2 && !StrategyState.OffExpiredLocked("nh|" + text, value);
 				}
 				if (LocalNet.Length == 0)
 				{
 					return false;
 				}
-				if (NetHostKnown.Contains(host))
+				if (StrategyState.NetHostKnown.Contains(host))
 				{
 					return false;
 				}
-				if (!TrickByHost.TryGetValue(host, out value))
+				if (!StrategyState.TrickByHost.TryGetValue(host, out value))
 				{
 					return false;
 				}
-				return value == 2 && !OffExpiredLocked("host|" + host, value);
+				return value == 2 && !StrategyState.OffExpiredLocked("host|" + host, value);
 			}
 		}
 
 		private static void RebuildKnownLocked()
 		{
-			NetHostKnown.Clear();
-			foreach (string key in TrickByNetHost.Keys)
-			{
-				string text = HostOfKey(key);
-				if (text.Length > 0)
-				{
-					NetHostKnown.Add(text);
-				}
-			}
+			StrategyState.RebuildKnownLocked();
 		}
 
 		public static string[] FlaggedHosts()
@@ -1561,35 +1129,65 @@ namespace Trickster
 			return TrickOrDefault(host, LocalNet);
 		}
 
+		// приём выучен за хостом (или своя стратегия): только отказ такого приёма двигает волну блокировок
+		private static bool IsEstablishedTrick(string host, string net, int trick)
+		{
+			if (trick >= 100)
+			{
+				return true;
+			}
+			int t = NormalizeTrick(trick);
+			int value;
+			if (net != null && net.Length > 0)
+			{
+				string text = StrategyState.NetHostKey(net, host);
+				if (StrategyState.TrickByNetHost.TryGetValue(text, out value) && NormalizeTrick(value) == t && !StrategyState.OffExpiredLocked("nh|" + text, value))
+				{
+					return true;
+				}
+			}
+			// хост уже имеет записи других сетей: в этой сети действует дефолт, а не старый TrickByHost
+			// (MINOR DeepSeek 29.12.2026: иначе дефолтный отказ после смены сети поднимал ложную волну)
+			if (StrategyState.NetHostKnown.Contains(host))
+			{
+				return false;
+			}
+			if (StrategyState.TrickByHost.TryGetValue(host, out value) && NormalizeTrick(value) == t && !StrategyState.OffExpiredLocked("host|" + host, value))
+			{
+				return true;
+			}
+			return false;
+		}
+
 		private static int TrickOrDefault(string host, string net)
 		{
-			lock (Sync)
+			lock (StrategyState.Gate)
 			{
 				if (net == null)
 				{
 					net = "";
 				}
-				string text = NetHostKey(net, host);
+				string text = StrategyState.NetHostKey(net, host);
 				int value;
-				if (net.Length > 0 && TrickByNetHost.TryGetValue(text, out value))
+				if (net.Length > 0 && StrategyState.TrickByNetHost.TryGetValue(text, out value))
 				{
-					if (!OffExpiredLocked("nh|" + text, value))
+					if (!StrategyState.OffExpiredLocked("nh|" + text, value))
 					{
 						return NormalizeTrick(value);
 					}
-					FakeFailAt.Remove(host);
+					StrategyState.FakeFailAt.Remove(host);
 				}
-				if (NetHostKnown.Contains(host))
+				if (StrategyState.NetHostKnown.Contains(host))
 				{
 					return DefaultTrickFor(host);
 				}
-				if (TrickByHost.TryGetValue(host, out value))
+				if (StrategyState.TrickByHost.TryGetValue(host, out value))
 				{
-					if (!OffExpiredLocked("host|" + host, value))
+					if (!StrategyState.OffExpiredLocked("host|" + host, value))
 					{
 						return NormalizeTrick(value);
 					}
-					FakeFailAt.Remove(host);
+					StrategyState.FakeFailAt.Remove(host);
 				}
 			}
 			return DefaultTrickFor(host);

@@ -57,7 +57,7 @@ namespace Trickster
             // и мёртвый набор из DoH — частая причина «ни один адрес не отвечает»
             try
             {
-                foreach (IPAddress a in Dns.GetHostAddresses(domain))
+                foreach (IPAddress a in (TricksterEngine.ResolveHostDirect(domain, 3000) ?? new IPAddress[0]))
                     if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !list.Contains(a.ToString()))
                         list.Add(a.ToString());
             }

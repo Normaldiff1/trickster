@@ -633,7 +633,11 @@ namespace Trickster
             bool hotspotCutQuic = true;
             bool hotspotUserOff = false;
             bool wssizeOn = false;
-            int fakeAckDrop = 0;
+		bool streamConfirm = true;
+		bool ackWatch = true;
+		// 2.31.17: прозрачный локальный релей включён по умолчанию (если значения LocalRelay в реестре нет).
+		bool localRelay = true;
+		int fakeAckDrop = 0;
             int fakeBlob = 0;
             bool fakeTsUp = false;
             int raw = -1;
@@ -742,7 +746,22 @@ namespace Trickster
                         {
                             wssizeOn = Convert.ToInt32(value16) == 1;
                         }
-                        object value17 = registryKey.GetValue("FakeAckDrop");
+                        object valueStreamConfirm = registryKey.GetValue("StreamConfirm");
+                        if (valueStreamConfirm != null)
+                        {
+                            streamConfirm = Convert.ToInt32(valueStreamConfirm) != 0;
+                        }
+			object valueAckWatch = registryKey.GetValue("AckWatch");
+			if (valueAckWatch != null)
+			{
+				ackWatch = Convert.ToInt32(valueAckWatch) != 0;
+			}
+			object valueLocalRelay = registryKey.GetValue("LocalRelay");
+			if (valueLocalRelay != null)
+			{
+				localRelay = Convert.ToInt32(valueLocalRelay) != 0;
+			}
+			object value17 = registryKey.GetValue("FakeAckDrop");
                         if (value17 != null)
                         {
                             fakeAckDrop = Convert.ToInt32(value17);
@@ -892,7 +911,10 @@ namespace Trickster
                 TricksterEngine.SabotageAllowed = _sabotage && _allModes;
                 TricksterEngine.VoiceFakeSetting = voiceFakeSetting;
                 TricksterEngine.WssizeOn = wssizeOn;
-                TricksterEngine.FakeAckDrop = fakeAckDrop;
+			TricksterEngine.StreamConfirmOn = streamConfirm;
+			TricksterEngine.AckWatchOn = ackWatch;
+			TricksterEngine.SetLocalRelay(localRelay);
+			TricksterEngine.FakeAckDrop = fakeAckDrop;
                 TricksterEngine.FakeTsUp = fakeTsUp;
                 TricksterEngine.FakeBlob = fakeBlob;
                 TricksterEngine.ForcedVoiceTrick = TricksterEngine.NormalizeForcedVoiceTrick(raw);
@@ -1020,7 +1042,10 @@ namespace Trickster
                         registryKey.SetValue("Sabotage", _sabotage ? 1 : 0);
                         registryKey.SetValue("VoiceFake", TricksterEngine.VoiceFakeSetting ? 1 : 0);
                         registryKey.SetValue("Wssize", TricksterEngine.WssizeOn ? 1 : 0);
-                        registryKey.SetValue("FakeAckDrop", TricksterEngine.FakeAckDrop);
+			registryKey.SetValue("StreamConfirm", TricksterEngine.StreamConfirmOn ? 1 : 0);
+			registryKey.SetValue("AckWatch", TricksterEngine.AckWatchOn ? 1 : 0);
+			registryKey.SetValue("LocalRelay", TricksterEngine.LocalRelayEnabled ? 1 : 0);
+			registryKey.SetValue("FakeAckDrop", TricksterEngine.FakeAckDrop);
                         registryKey.SetValue("FakeTsUp", TricksterEngine.FakeTsUp ? 1 : 0);
                         registryKey.SetValue("FakeBlob", TricksterEngine.FakeBlob);
                         registryKey.SetValue("VoiceTrick", TricksterEngine.ExternalForcedVoiceTrick());
@@ -1047,7 +1072,7 @@ namespace Trickster
             {
                 "LastStrategy","MinimizeToTray","RepeatOverride","AutoRestart","EngineMode","EngineTtl",
                 "RstSuppress","BadsumFooling","Md5Sig","ShadowLearn","UdpUnknown","AllModes","Sabotage",
-                "VoiceFake","VoiceTrick","Wssize","FakeAckDrop","FakeTsUp","FakeBlob","DohEnabled","AutoIp",
+			"VoiceFake","VoiceTrick","Wssize","StreamConfirm","AckWatch","LocalRelay","FakeAckDrop","FakeTsUp","FakeBlob","DohEnabled","AutoIp",
                 "HealthEnabled","AutoFailover","HealthEvery","GameMode","GameTcp",
                 "GameUdp","Jitter","UdpFakeRepeats","UdpFrag2","UdpFrag2Pos","DesyncStart","DesyncCutoff",
                 "HotspotForward","HotspotCutQuic","HotspotUserOff"
@@ -1076,7 +1101,10 @@ namespace Trickster
                         k.SetValue("VoiceFake", 1);
                         k.SetValue("VoiceTrick", -1);
                         k.SetValue("Wssize", 0);
-                        k.SetValue("FakeAckDrop", 69000);
+			k.SetValue("StreamConfirm", 1);
+			k.SetValue("AckWatch", 1);
+			k.SetValue("LocalRelay", 1);
+			k.SetValue("FakeAckDrop", 69000);
                         k.SetValue("FakeTsUp", 1);
                         k.SetValue("FakeBlob", 0);
                         k.SetValue("DohEnabled", 0);
@@ -1482,6 +1510,19 @@ namespace Trickster
         {
             try
             {
+                Uri probeUri;
+                if (TricksterEngine.LocalRelayCoversHost(Uri.TryCreate(url, UriKind.Absolute, out probeUri) ? probeUri.Host : null))
+                {
+                    int directCode;
+                    double directMs;
+                    string directError;
+                    // проба проверяет сертификат (как HttpWebRequest): skipCertCheck = false
+                    if (TricksterEngine.DirectHttpsGet(url, 7000, false, false, out directCode, out directMs, out directError))
+                    {
+                        return ProbeStatus(directCode);
+                    }
+                    return "FAIL · " + (directError ?? "нет соединения");
+                }
                 HttpWebRequest httpWebRequest = (HttpWebRequest)WebRequest.Create(url);
                 httpWebRequest.Timeout = 7000;
                 httpWebRequest.ReadWriteTimeout = 7000;

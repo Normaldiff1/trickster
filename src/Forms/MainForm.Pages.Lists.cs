@@ -73,10 +73,17 @@ namespace Trickster
             _lblListsAuto.AutoEllipsis = true;
             p.Layout += delegate
             {
-                editorCard.Width = Math.Max(320,p.ClientSize.Width-Pad*2);
-                // редактор забирает всё свободное место до нижнего ряда кнопок
-                editorCard.Height = Math.Max(240,p.ClientSize.Height-136-132);
-                _lblListWarn.Left = Math.Max(Pad+220,p.ClientSize.Width-Pad-308);
+                int pageW = p.ClientSize.Width, pageH = p.ClientSize.Height;
+                editorCard.Width = Math.Max(320,pageW-Pad*2);
+                // нижний ряд закреплён за нижним краем страницы: редактор растёт до него и не перекрывает кнопки
+                int infoTop = pageH-112;
+                int buttonsTop = pageH-80;
+                int autoTop = pageH-34;
+                _lblListInfo.Top = infoTop; _lblListWarn.Top = infoTop;
+                save.Top = buttonsTop; reset.Top = buttonsTop; open.Top = buttonsTop; listsUpd.Top = buttonsTop;
+                _lblListsAuto.Top = autoTop;
+                editorCard.Height = Math.Max(240,infoTop-8-editorCard.Top);
+                _lblListWarn.Left = Math.Max(Pad+220,pageW-Pad-308);
             };
         }
         private static readonly string[] ListFiles = new string[]

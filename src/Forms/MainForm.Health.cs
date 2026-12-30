@@ -1292,7 +1292,7 @@ namespace Trickster
             Task<string[]> dns = Task.Factory.StartNew(delegate
             {
                 List<string> list = new List<string>();
-                foreach (IPAddress a in Dns.GetHostAddresses(host))
+                foreach (IPAddress a in (TricksterEngine.ResolveHostDirect(host, 4000) ?? new IPAddress[0]))
                     if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) list.Add(a.ToString());
                 return list.ToArray();
             });
@@ -1472,7 +1472,7 @@ namespace Trickster
             List<string> system = new List<string>();
             try
             {
-                foreach (IPAddress a in Dns.GetHostAddresses(host))
+                foreach (IPAddress a in (TricksterEngine.ResolveHostDirect(host, 3000) ?? new IPAddress[0]))
                     if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) system.Add(a.ToString());
             }
             catch { }

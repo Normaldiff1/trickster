@@ -279,7 +279,7 @@ namespace Trickster
                         // системный резолвер тоже: DoH у этого провайдера нередко отдаёт мёртвый набор
                         try
                         {
-                            foreach (IPAddress a in Dns.GetHostAddresses(h))
+                            foreach (IPAddress a in (TricksterEngine.ResolveHostDirect(h, 3000) ?? new IPAddress[0]))
                                 if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !candidates.Contains(a.ToString()))
                                     candidates.Add(a.ToString());
                         }
@@ -454,7 +454,7 @@ namespace Trickster
                     try { string[] r = Doh.Resolve(a); if (r != null) foreach (string ip in r) if (!pool.Contains(ip)) pool.Add(ip); } catch { }
                     try
                     {
-                        foreach (IPAddress ad in Dns.GetHostAddresses(a))
+                        foreach (IPAddress ad in (TricksterEngine.ResolveHostDirect(a, 1500) ?? new IPAddress[0]))
                             if (ad.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !pool.Contains(ad.ToString())) pool.Add(ad.ToString());
                     }
                     catch { }
@@ -471,7 +471,7 @@ namespace Trickster
                     try { string[] r = Doh.Resolve(h); if (r != null) foreach (string ip in r) if (!cand.Contains(ip)) cand.Add(ip); } catch { }
                     try
                     {
-                        foreach (IPAddress ad in Dns.GetHostAddresses(h))
+                        foreach (IPAddress ad in (TricksterEngine.ResolveHostDirect(h, 1500) ?? new IPAddress[0]))
                             if (ad.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork && !cand.Contains(ad.ToString())) cand.Add(ad.ToString());
                     }
                     catch { }

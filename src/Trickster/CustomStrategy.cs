@@ -115,658 +115,153 @@ namespace Trickster
     }
 
     /// <summary>
-    /// Хранилище своих стратегий и их генератор. Живёт в `engine-strategies.txt`:
-    /// шапка, затем строки `id|cuts|fakes|ovl|pat|rev|fool|ttl|host|date|ok`.
-    /// Стратегии, проверенные фоновым обучением, помечаются `1`; не подтверждённые удаляются.
-    /// Не подошедшие в этой сети варианты запоминаются в `engine-strategies-tried.txt`,
-    /// чтобы генератор не гонял одно и то же по кругу.
+    /// Свои стратегии: фасад над <see cref="StrategyState"/> (единое состояние 2.31.0) и
+    /// генератор новых форм. Хранение — в engine-state.txt (снимок — engine-strategies.txt,
+    /// отказы в сети — engine-strategies-tried.txt).
     /// </summary>
     internal static class CustomStrategies
     {
-        private const string FileName = "engine-strategies.txt";
-        private const string Header = "# id|cuts|fakes|ovl|pat|rev|fool|ttl|host|дата|ок — свои стратегии десинка";
-        private const string TriedFileName = "engine-strategies-tried.txt";
-        private const string TriedHeader = "# сеть|cuts|fakes|ovl|pat|rev|fool|ttl|дата — свои стратегии, не подошедшие в этой сети (повторно не пробуются)";
-        private const int MaxFailed = 20000;
-        private static readonly object Gate = new object();
-        private static readonly Dictionary<int, CustomStrategy> Map = new Dictionary<int, CustomStrategy>();
-        private static readonly List<string> FailedOrder = new List<string>();
-        private static readonly HashSet<string> FailedKeys = new HashSet<string>(StringComparer.Ordinal);
-        // Отказы семейных своих стратегий на конкретном хосте (host + net + signature): стратегия
-        // подтверждена на другом хосте семьи и не подошла на этом. В сетевой tried не пишется
-        // (иначе пропала бы у своих хостов), но и повторно пробовать её на этом хосте в этой сети
-        // не нужно — иначе каждый проход автоподбора снова тратит на неё две пробы. Память в
-        // рамках сеанса: после перезапуска или перечитывания списков стратегия проверится снова.
-        private static readonly Dictionary<string, DateTime> HostFailed = new Dictionary<string, DateTime>();
-        private const int HostFailedMax = 1024;
-        private static bool _loaded;
-
-        internal static string DirOverride;
-
-        private static string PathName
+        internal static string DirOverride
         {
-            get { return Path.Combine(DirOverride ?? TricksterEngine.DataDir, FileName); }
-        }
-
-        private static string TriedPathName
-        {
-            get { return Path.Combine(DirOverride ?? TricksterEngine.DataDir, TriedFileName); }
-        }
-
-        private static string Today()
-        {
-            return DateTime.Now.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+            get { return StrategyState.DirOverride; }
+            set { StrategyState.DirOverride = value; }
         }
 
         public static void Reload()
         {
-            lock (Gate)
-            {
-                Map.Clear();
-                FailedOrder.Clear();
-                FailedKeys.Clear();
-                HostFailed.Clear();
-                _loaded = true;
-                try
-                {
-                    string path = PathName;
-                    if (File.Exists(path))
-                    {
-                        foreach (string raw in File.ReadAllLines(path))
-                        {
-                            CustomStrategy st;
-                            if (CustomStrategy.TryParse(raw, out st)) Map[st.Id] = st;
-                        }
-                    }
-                }
-                catch
-                {
-                }
-                try
-                {
-                    string path = TriedPathName;
-                    if (File.Exists(path))
-                    {
-                        foreach (string raw in File.ReadAllLines(path))
-                        {
-                            string line = (raw ?? "").Trim();
-                            if (line.Length == 0 || line[0] == '#') continue;
-                            string key = FailedLineKey(line);
-                            if (key == null || !FailedKeys.Add(key)) continue;
-                            FailedOrder.Add(line);
-                        }
-                    }
-                    if (FailedOrder.Count > MaxFailed) TrimFailedLocked(FailedOrder.Count - MaxFailed);
-                }
-                catch
-                {
-                }
-            }
+            StrategyState.Load();
         }
 
         public static CustomStrategy Get(int id)
         {
-            lock (Gate)
-            {
-                if (!_loaded) { }
-                CustomStrategy st;
-                return Map.TryGetValue(id, out st) ? st : null;
-            }
+            return StrategyState.Get(id);
         }
 
         public static bool Exists(int id)
         {
-            return Get(id) != null;
+            return StrategyState.Exists(id);
         }
 
         public static int Count
         {
-            get { lock (Gate) return Map.Count; }
+            get { return StrategyState.OwnCount; }
         }
 
-        /// <summary>Подтверждённые свои стратегии для автоподбора: по возрастанию id,
-        /// без отмеченных неподходящими в текущей сети (та же логика, что в Generate).</summary>
+        /// <summary>Подтверждённые свои стратегии: по возрастанию id, без отмеченных неподходящими в текущей сети.</summary>
         public static int[] VerifiedIds()
         {
-            lock (Gate)
-            {
-                string net = TricksterEngine.LocalNet ?? "";
-                List<int> ids = new List<int>();
-                foreach (KeyValuePair<int, CustomStrategy> kv in Map)
-                {
-                    if (kv.Value.Verified && !FailedKeys.Contains(FailedKey(net, kv.Value.Signature))) ids.Add(kv.Key);
-                }
-                ids.Sort();
-                return ids.ToArray();
-            }
+            return StrategyState.VerifiedIds();
         }
 
-        /// <summary>Подтверждена ли стратегия именно на этом хосте: точное совпадение без учёта
-        /// регистра по списку подтверждённых хостов st.Host. Провал стратегии на чужом хосте
-        /// (например, подтверждённой на discord.com, но пробуемой на www.youtube.com) не говорит
-        /// о её пригодности для своего хоста и не должен вычёркивать её из пула всей сети.</summary>
         public static bool ConfirmedForHost(CustomStrategy st, string host)
         {
-            if (st == null) return false;
-            string h = (host ?? "").Trim();
-            if (h.Length == 0 || string.IsNullOrEmpty(st.Host)) return false;
-            foreach (string raw in st.Host.Split(','))
-            {
-                if (string.Equals(raw.Trim(), h, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
+            return StrategyState.ConfirmedForHost(st, host);
         }
 
-        /// <summary>Подтверждённые свои стратегии, подтверждённые именно на этом хосте и не
-        /// отмеченные неподходящими в текущей сети — кандидаты автоподбора для хоста.
-        /// Чужие стратегии (подтверждённые на других хостах) автоподбор этого хоста не пробует:
-        /// их отказ не должен вычёркивать стратегию для её собственных хостов. По возрастанию id.</summary>
         public static int[] VerifiedIdsForHost(string host)
         {
-            List<int> ids = new List<int>();
-            string h = (host ?? "").Trim();
-            if (h.Length == 0) return ids.ToArray();
-            lock (Gate)
-            {
-                string net = TricksterEngine.LocalNet ?? "";
-                foreach (KeyValuePair<int, CustomStrategy> kv in Map)
-                {
-                    CustomStrategy st = kv.Value;
-                    if (!st.Verified) continue;
-                    if (!ConfirmedForHost(st, h)) continue;
-                    if (FailedKeys.Contains(FailedKey(net, st.Signature))) continue;
-                    ids.Add(kv.Key);
-                }
-                ids.Sort();
-            }
-            return ids.ToArray();
+            return StrategyState.VerifiedIdsForHost(host);
         }
 
-        /// <summary>Писать ли провал своей стратегии в сетевой tried. Проверенную стратегию
-        /// с непустым списком хостов пишем, только если она подтверждена на этом хосте
-        /// (ShouldRememberFail false → отказ чужого хоста её не вычёркивает). Непроверенную
-        /// или старую запись без списка хостов — как раньше, отказ запоминаем.</summary>
         internal static bool ShouldRememberFail(CustomStrategy st, string host)
         {
-            if (st == null) return false;
-            if (!st.Verified || string.IsNullOrEmpty(st.Host)) return true;
-            return ConfirmedForHost(st, host);
+            return StrategyState.ShouldRememberFail(st, host);
         }
 
-        /// <summary>Кандидаты-свои для автоподбора хоста: сначала подтверждённые на самом
-        /// хосте, затем подтверждённые на других хостах той же семьи (exact первыми, без
-        /// повторов). Отказ чужой стратегии на этом хосте в tried не пишется
-        /// (ShouldRememberFail), поэтому она остаётся доступной для своих хостов; но на этом
-        /// хосте в этой сети отказ запоминается отдельно (NoteHostFailed) и семейная стратегия
-        /// в кандидаты больше не попадает.</summary>
         public static int[] AutoTuneCustomIds(string host)
         {
-            int[] exact = VerifiedIdsForHost(host);
-            int[] family = VerifiedFamilyIds(host);
-            List<int> ids = new List<int>(exact);
-            lock (Gate)
-            {
-                string net = TricksterEngine.LocalNet ?? "";
-                for (int i = 0; i < family.Length; i++)
-                {
-                    bool dup = false;
-                    for (int j = 0; j < ids.Count; j++) if (ids[j] == family[i]) { dup = true; break; }
-                    if (dup) continue;
-                    CustomStrategy st;
-                    if (!Map.TryGetValue(family[i], out st)) continue;
-                    if (HostFailed.ContainsKey(HostFailedKey(host, net, st.Signature))) continue;
-                    ids.Add(family[i]);
-                }
-            }
-            return ids.ToArray();
+            return StrategyState.AutoTuneCustomIds(host);
         }
 
-        private static string HostFailedKey(string host, string net, string signature)
-        {
-            return (host ?? "").Trim().ToLowerInvariant() + "\n" + (net ?? "") + "\n" + (signature ?? "");
-        }
-
-        /// <summary>Запомнить отказ семейной своей стратегии на этом хосте (в этой сети).
-        /// Возвращает true, если отметка новая; false — уже была или пустая подпись.</summary>
         internal static bool NoteHostFailed(string signature, string host, string net)
         {
-            if (string.IsNullOrEmpty(signature)) return false;
-            string key = HostFailedKey(host, net, signature);
-            lock (Gate)
-            {
-                if (HostFailed.ContainsKey(key)) return false;
-                if (HostFailed.Count >= HostFailedMax) HostFailed.Clear();   // ponytail: при переполнении просто забываем все отметки, они перепроверятся
-                HostFailed[key] = DateTime.UtcNow;
-                return true;
-            }
+            return StrategyState.NoteHostFailed(signature, host, net);
         }
 
-        /// <summary>Отмечен ли отказ этой своей стратегии на этом хосте в текущей сети (NoteHostFailed).
-        /// Нужен автоподбору, чтобы не подставлять отказавшую семейную стратегию обратно как
-        /// текущую (currentOwn) и не пробовать её «на доверии».</summary>
         internal static bool IsHostFailed(CustomStrategy st, string host)
         {
-            if (st == null) return false;
-            string key = HostFailedKey(host, TricksterEngine.LocalNet ?? "", st.Signature);
-            lock (Gate)
-            {
-                return HostFailed.ContainsKey(key);
-            }
+            return StrategyState.IsHostFailed(st, host);
         }
 
-        /// <summary>Годится ли действующий приём автоподбора в этом проходе: встроенный (own == null) — да;
-        /// своя стратегия — если не отказала ни в этой сети (tried, IsFailed), ни на этом хосте
-        /// (NoteHostFailed). Вынесено из AutoTuneTricks, чтобы правило проверялось selftest'ом
-        /// (ревью DeepSeek 28.12.2026).</summary>
         internal static bool CurrentUsable(CustomStrategy own, string host)
         {
-            if (own == null) return true;
-            return !IsFailed(own.Signature) && !IsHostFailed(own, host);
+            return StrategyState.CurrentUsable(own, host);
         }
 
-        /// <summary>Снять отметки отказа в сети (engine-strategies-tried.txt) и на хосте (HostFailed)
-        /// после успешного подтверждения своей стратегии (ConfirmOwnForHost, ревью DeepSeek 28.12.2026):
-        /// иначе Verified=true, но IsVerifiedUsable/AutoTuneCustomIds/CurrentUsable её не видят.
-        /// Отметка в tried убирается из памяти и файла; при сбое записи файла — откат (как NoteFailedLocked).</summary>
         internal static bool ClearFailMarks(int id, string host, string net)
         {
-            lock (Gate)
-            {
-                CustomStrategy st;
-                if (!Map.TryGetValue(id, out st)) return false;
-                string n = net ?? "";
-                string key = FailedKey(n, st.Signature);
-                if (FailedKeys.Contains(key))
-                {
-                    string line = null;
-                    for (int i = 0; i < FailedOrder.Count; i++)
-                    {
-                        if (FailedLineKey(FailedOrder[i]) == key) { line = FailedOrder[i]; break; }
-                    }
-                    FailedKeys.Remove(key);
-                    if (line != null) FailedOrder.Remove(line);
-                    if (!SaveFailedLocked())
-                    {
-                        FailedKeys.Add(key);
-                        if (line != null) FailedOrder.Add(line);
-                        return false;
-                    }
-                }
-                HostFailed.Remove(HostFailedKey(host ?? "", n, st.Signature));
-                return true;
-            }
+            return StrategyState.ClearFailMarks(id, host, net);
         }
 
-        /// <summary>Подтверждённые свои стратегии, проверявшиеся на любом из хостов того же
-        /// базового домена (redirector.googlevideo.com → rr6---sn-….googlevideo.com):
-        /// запасной вариант для хостов без собственных кандидатов, когда встроенные приёмы
-        /// исчерпаны. Точные кандидаты проверяются раньше; если кандидат хоста не сохранился,
-        /// семейный список вернёт и стратегию, подтверждённую на самом хосте. По возрастанию id,
-        /// без отмеченных неподходящими в текущей сети.</summary>
         public static int[] VerifiedFamilyIds(string host)
         {
-            List<int> ids = new List<int>();
-            string family = BaseDomain(host);
-            if (family.Length == 0) return ids.ToArray();
-            lock (Gate)
-            {
-                string net = TricksterEngine.LocalNet ?? "";
-                foreach (KeyValuePair<int, CustomStrategy> kv in Map)
-                {
-                    CustomStrategy st = kv.Value;
-                    if (!st.Verified) continue;
-                    if (!HostsInFamily(st.Host, family)) continue;
-                    if (FailedKeys.Contains(FailedKey(net, st.Signature))) continue;
-                    ids.Add(kv.Key);
-                }
-                ids.Sort();
-            }
-            return ids.ToArray();
+            return StrategyState.VerifiedFamilyIds(host);
         }
 
-        /// <summary>Есть ли среди подтверждённых хостов стратегии (через запятую) хост семьи.</summary>
-        private static bool HostsInFamily(string hosts, string family)
-        {
-            if (string.IsNullOrEmpty(hosts)) return false;
-            foreach (string raw in hosts.Split(','))
-            {
-                string h = raw.Trim();
-                if (h.Length > 0 && string.Equals(BaseDomain(h), family, StringComparison.Ordinal)) return true;
-            }
-            return false;
-        }
-
-        /// <summary>Добавить хост в список подтверждённых (через запятую, без дублей, не больше 16):
-        /// семья стратегии не должна теряться, если её перепроверили на другом хосте.</summary>
         internal static string AppendConfirmedHost(string hosts, string host)
         {
-            string h = (host ?? "").Trim();
-            if (h.Length == 0) return hosts ?? "";
-            List<string> list = new List<string>();
-            if (!string.IsNullOrEmpty(hosts))
-            {
-                foreach (string raw in hosts.Split(','))
-                {
-                    string x = raw.Trim();
-                    if (x.Length == 0) continue;
-                    if (string.Equals(x, h, StringComparison.OrdinalIgnoreCase)) continue;   // дубль переносим в конец: последний — последняя проверка
-                    bool dup = false;
-                    foreach (string y in list) if (string.Equals(y, x, StringComparison.OrdinalIgnoreCase)) { dup = true; break; }
-                    if (!dup) list.Add(x);
-                }
-            }
-            list.Add(h);
-            while (list.Count > 16) list.RemoveAt(0);
-            return string.Join(",", list.ToArray());
+            return StrategyState.AppendConfirmedHost(hosts, host);
         }
 
-        /// <summary>Домены, у которых публичный суффикс — две метки (foo.co.uk → foo.co.uk).</summary>
-        private static readonly HashSet<string> SecondLevel = new HashSet<string>(StringComparer.Ordinal)
-        {
-            "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk", "net.uk",
-            "com.au", "net.au", "org.au", "edu.au", "gov.au",
-            "co.jp", "ne.jp", "or.jp", "ac.jp", "go.jp",
-            "com.br", "com.cn", "net.cn", "org.cn", "com.tw", "com.hk", "com.sg",
-            "co.kr", "co.in", "co.za", "com.mx", "com.tr", "com.ua", "com.ru",
-            "co.id", "co.th", "com.my", "com.ph", "com.vn", "com.ar", "com.co", "com.pe"
-        };
-
-        /// <summary>Базовый домен хоста — последние две метки (rr6---sn-x.googlevideo.com →
-        /// googlevideo.com, youtube.com → youtube.com); для известных составных зон (co.uk и т.п.)
-        /// — три метки; IP-литералы семьи не имеют (пусто). Список суффиксов короткий, а не полный
-        /// публичный список: цели Трикстера — youtube/google/discord и типовые зоны.</summary>
         internal static string BaseDomain(string host)
         {
-            if (string.IsNullOrEmpty(host)) return "";
-            string h = host.Trim().TrimEnd('.').ToLowerInvariant();
-            if (h.Length == 0) return "";
-            IPAddress ip;
-            if (IPAddress.TryParse(h, out ip)) return "";
-            int last = h.LastIndexOf('.');
-            if (last <= 0) return h;
-            int prev = h.LastIndexOf('.', last - 1);
-            if (prev < 0) return h;
-            string two = h.Substring(prev + 1);
-            if (!SecondLevel.Contains(two)) return two;
-            int prev2 = prev > 0 ? h.LastIndexOf('.', prev - 1) : -1;
-            return prev2 < 0 ? h : h.Substring(prev2 + 1);
+            return StrategyState.BaseDomain(host);
         }
 
-        /// <summary>Зарегистрировать спеку (id выделяется здесь) — нужна до пробы, чтобы движок её знал.</summary>
         public static int Register(CustomStrategy spec)
         {
-            lock (Gate)
-            {
-                if (spec == null) return -1;
-                foreach (CustomStrategy known in Map.Values)
-                    if (known.Signature == spec.Signature) return known.Id;
-                int id = 100;
-                while (Map.ContainsKey(id) && id < 999) id++;
-                if (Map.ContainsKey(id)) return -1;                           // L11: 999 занят — свободных id нет
-                spec.Id = id;
-                Map[id] = spec;
-                if (!SaveLocked()) { Map.Remove(id); return -1; }   // свой id без файла бесполезен
-                return id;
-            }
+            return StrategyState.Register(spec);
         }
 
-        /// <summary>Итог проверки: подтвердилась — остаётся, нет — удаляется из файла.
-        /// Снимок версии сети: если сеть сменилась между пробой и фиксацией, результат не пишем
-        /// (ревью Medium 1 круга 6).</summary>
         public static bool SetResult(int id, string host, bool ok, int netVersion)
         {
-            lock (TricksterEngine.NetSync)
-            {
-                if (TricksterEngine.NetVersion != netVersion) return false;
-                return SetResultLocked(id, host, ok);
-            }
+            return StrategyState.SetResult(id, host, ok, netVersion);
         }
 
-        internal static bool SetResult(int id, string host, bool ok)   // только для selftest: без сверки версии сети
+        internal static bool SetResult(int id, string host, bool ok)
         {
-            lock (TricksterEngine.NetSync)
-            {
-                return SetResultLocked(id, host, ok);
-            }
+            return StrategyState.SetResult(id, host, ok);
         }
 
-        /// <summary>Есть ли уже зарегистрированная стратегия с такой подписью (до Register:
-        /// чтобы понимать, создали ли мы новую запись).</summary>
         internal static bool HasSignature(string sig)
         {
-            if (string.IsNullOrEmpty(sig)) return false;
-            lock (Gate)
-            {
-                foreach (CustomStrategy st in Map.Values)
-                    if (string.Equals(st.Signature, sig, StringComparison.Ordinal)) return true;
-                return false;
-            }
+            return StrategyState.HasSignature(sig);
         }
 
-        /// <summary>Подтверждённая запись с такой подписью. Провал на одном хосте не должен
-        /// удалять её из файла — только помечать в этой сети как неподходящую.</summary>
         internal static bool IsVerifiedSignature(string sig)
         {
-            if (string.IsNullOrEmpty(sig)) return false;
-            lock (Gate)
-            {
-                foreach (CustomStrategy st in Map.Values)
-                    if (st.Verified && string.Equals(st.Signature, sig, StringComparison.Ordinal)) return true;
-                return false;
-            }
+            return StrategyState.IsVerifiedSignature(sig);
         }
 
-        /// <summary>Убрать неподтверждённую запись, созданную только этой пробой (REV7 Low):
-        /// иначе stale-результат навсегда исключает вариант из генератора.</summary>
         internal static bool DropUnverified(int id)
         {
-            lock (TricksterEngine.NetSync)
-            {
-                lock (Gate)
-                {
-                    CustomStrategy st;
-                    if (!Map.TryGetValue(id, out st) || st.Verified) return false;
-                    Map.Remove(id);
-                    if (SaveLocked()) return true;
-                    Map[id] = st;                                              // r11: неудача записи — запись остаётся в памяти
-                    return false;
-                }
-            }
-        }
-        private static bool SetResultLocked(int id, string host, bool ok)
-        {
-            lock (Gate)
-            {
-                CustomStrategy st;
-                if (!Map.TryGetValue(id, out st)) return false;
-                if (ok)
-                {
-                    st.Host = AppendConfirmedHost(st.Host, host ?? "");
-                    st.Date = Today();
-                    st.Verified = true;
-                    if (SaveLocked()) return true;
-                    st.Verified = false;                                       // M5: файл не записался — откатываем отметку
-                    return false;
-                }
-                Map.Remove(id);
-                if (!SaveLocked())
-                {
-                    Map[id] = st;                                              // r10 Low: неудача записи не должна терять запись только в памяти
-                    return false;                                              // иначе DropUnverified не найдёт id и файл останется грязным
-                }
-                NoteFailedLocked(st.Signature, TricksterEngine.LocalNet ?? "");
-                return true;
-            }
+            return StrategyState.DropUnverified(id);
         }
 
-        /// <summary>Запомнить, что подпись не подошла в текущей сети (без удаления записи из
-        /// engine-strategies.txt). Нужна для уже проверенных стратегий: провал на чужом хосте
-        /// не должен стирать подтверждённую запись, но и повторять её в этой сети незачем.</summary>
         internal static bool NoteFailed(string sig)
         {
-            if (string.IsNullOrEmpty(sig)) return false;
-            lock (Gate)
-            {
-                return NoteFailedLocked(sig, TricksterEngine.LocalNet ?? "");
-            }
+            return StrategyState.NoteFailed(sig);
         }
 
-        /// <summary>Отметить отказ в захваченной сети: сеть могла смениться, пока шла проба.</summary>
         internal static bool NoteFailed(string sig, string net)
         {
-            if (string.IsNullOrEmpty(sig)) return false;
-            lock (Gate)
-            {
-                return NoteFailedLocked(sig, net ?? "");
-            }
+            return StrategyState.NoteFailed(sig, net);
         }
 
-        private static bool NoteFailedLocked(string sig, string net)
+        internal static bool IsFailed(string sig)
         {
-            if (string.IsNullOrEmpty(sig)) return false;
-            string key = FailedKey(net, sig);
-            if (!FailedKeys.Add(key)) return false;
-            string line = Esc(net) + "|" + sig + "|" + Today();
-            FailedOrder.Add(line);
-            List<string> dropped = null;
-            if (FailedOrder.Count > MaxFailed)
-            {
-                int cut = FailedOrder.Count - MaxFailed;
-                dropped = FailedOrder.GetRange(0, cut);
-                TrimFailedLocked(cut);
-            }
-            if (SaveFailedLocked()) return true;
-            FailedKeys.Remove(key);                                         // запись не ушла на диск — не считаем ключ запомненным
-            FailedOrder.Remove(line);
-            if (dropped != null)                                           // r12: вернуть и вытесненные trim-записи
-            {
-                FailedOrder.InsertRange(0, dropped);
-                for (int i = 0; i < dropped.Count; i++)
-                {
-                    string oldKey = FailedLineKey(dropped[i]);
-                    if (oldKey != null) FailedKeys.Add(oldKey);
-                }
-            }
-            return false;
+            return StrategyState.IsFailed(sig);
         }
 
-        private static bool SaveFailedLocked()
+        /// <summary>Подтверждена и не отмечена неподходящей в текущей сети — одной проверкой под Gate.</summary>
+        internal static bool IsVerifiedUsable(int id)
         {
-            try
-            {
-                Directory.CreateDirectory(DirOverride ?? TricksterEngine.DataDir);
-                StringBuilder sb = new StringBuilder();
-                sb.AppendLine(TriedHeader);
-                for (int i = 0; i < FailedOrder.Count; i++) sb.AppendLine(FailedOrder[i]);
-                return WriteAtomic(TriedPathName, sb.ToString());
-            }
-            catch
-            {
-                return false;
-            }
+            return StrategyState.IsVerifiedUsable(id);
         }
 
-        private static void TrimFailedLocked(int count)
+        private static bool HasSignatureLocked(string sig)
         {
-            if (count <= 0) return;
-            if (count > FailedOrder.Count) count = FailedOrder.Count;
-            for (int i = 0; i < count; i++)
-            {
-                string oldKey = FailedLineKey(FailedOrder[i]);
-                if (oldKey != null) FailedKeys.Remove(oldKey);
-            }
-            FailedOrder.RemoveRange(0, count);
-        }
-
-        private static string FailedKey(string net, string sig)
-        {
-            return (net ?? "") + "\n" + (sig ?? "");
-        }
-
-        private static string FailedLineKey(string line)
-        {
-            if (string.IsNullOrEmpty(line)) return null;
-            int a = line.IndexOf('|');
-            int b = line.LastIndexOf('|');
-            if (a < 0 || b <= a) return null; // пустая сеть (LocalNet == "") — допустимый ключ: строка начинается с '|'
-            string sig = line.Substring(a + 1, b - a - 1);
-            if (sig.Length == 0) return null;
-            return FailedKey(Unesc(line.Substring(0, a)), sig);
-        }
-
-        private static string Esc(string s)
-        {
-            return (s ?? "").Replace("%", "%25").Replace("|", "%7C");
-        }
-
-        private static string Unesc(string s)
-        {
-            return (s ?? "").Replace("%7C", "|").Replace("%25", "%");
-        }
-
-        private static bool SaveLocked()
-        {
-            try
-            {
-                Directory.CreateDirectory(DirOverride ?? TricksterEngine.DataDir);
-                StringBuilder sb = new StringBuilder();
-                sb.AppendLine(Header);
-                List<int> ids = new List<int>(Map.Keys);
-                ids.Sort();
-                foreach (int id in ids)
-                {
-                    CustomStrategy st = Map[id];
-                    string host = (st.Host ?? "").Replace('|', '/');
-                    string date = string.IsNullOrEmpty(st.Date) ? Today() : st.Date;
-                    sb.AppendLine(st.Id + "|" + st.Signature + "|" + host + "|" + date + "|" + (st.Verified ? 1 : 0));
-                }
-                return WriteAtomic(PathName, sb.ToString());                // M4: при сбое Replace рабочий файл не удаляем
-            }
-            catch
-            {
-                return false;
-            }
-        }
-
-        private static bool WriteAtomic(string path, string text)
-        {
-            string tmp = path + ".tmp";
-            try
-            {
-                File.WriteAllText(tmp, text, new UTF8Encoding(false));
-                if (File.Exists(path))
-                {
-                    try { File.Replace(tmp, path, null); return true; }
-                    catch (IOException) { }
-                    catch (PlatformNotSupportedException) { }
-                    catch (UnauthorizedAccessException) { }
-                    string backup = path + ".old";
-                    try
-                    {
-                        File.Move(path, backup);
-                        try { File.Move(tmp, path); }
-                        catch
-                        {
-                            try { File.Move(backup, path); } catch { }
-                            throw;
-                        }
-                        try { File.Delete(backup); } catch { }
-                        return true;
-                    }
-                    catch
-                    {
-                        try { File.Delete(tmp); } catch { }
-                        return false;
-                    }
-                }
-                File.Move(tmp, path);
-                return true;
-            }
-            catch
-            {
-                try { File.Delete(tmp); } catch { }
-                return false;
-            }
+            return StrategyState.HasSignatureLocked(sig);
         }
 
         // Наборы разрезов: сначала основные (один проход — один профиль по шести разрезам),
@@ -804,14 +299,14 @@ namespace Trickster
             if (max <= 0) return res;
             string net = TricksterEngine.LocalNet ?? "";
             HashSet<string> seen = new HashSet<string>(StringComparer.Ordinal);
-            lock (Gate)
+            lock (StrategyState.Gate)
             {
                 foreach (CustomStrategy st in Stream())
                 {
                     if (res.Count >= max) break;
                     string sig = st.Signature;
                     if (!seen.Add(sig)) continue;
-                    if (FailedKeys.Contains(FailedKey(net, sig))) continue;
+                    if (StrategyState.FailedKeys.Contains(StrategyState.FailedKey(net, sig))) continue;
                     if (st.Id > 0)
                     {
                         if (!freshOnly) res.Add(st);                   // проверенная — пробуем на другом хосте
@@ -824,42 +319,15 @@ namespace Trickster
             return res;
         }
 
-        internal static bool IsFailed(string sig)
-        {
-            lock (Gate)
-            {
-                return FailedKeys.Contains(FailedKey(TricksterEngine.LocalNet ?? "", sig));
-            }
-        }
-
-        /// <summary>Подтверждена и не отмечена неподходящей в текущей сети — одной проверкой под Gate,
-        /// без разрыва между Get и чтением Verified/IsFailed при конкурентной перезагрузке.</summary>
-        internal static bool IsVerifiedUsable(int id)
-        {
-            lock (Gate)
-            {
-                CustomStrategy st;
-                if (!Map.TryGetValue(id, out st) || !st.Verified) return false;
-                return !FailedKeys.Contains(FailedKey(TricksterEngine.LocalNet ?? "", st.Signature));
-            }
-        }
-
-        private static bool HasSignatureLocked(string sig)
-        {
-            foreach (CustomStrategy known in Map.Values)
-                if (known.Signature == sig) return true;
-            return false;
-        }
-
         private static IEnumerable<CustomStrategy> Stream()
         {
             List<int> ids = new List<int>();
-            foreach (KeyValuePair<int, CustomStrategy> kv in Map)
+            foreach (KeyValuePair<int, CustomStrategy> kv in StrategyState.Map)
                 if (kv.Value.Verified) ids.Add(kv.Key);
             ids.Sort();
             foreach (int id in ids)
             {
-                CustomStrategy v = Map[id].Clone();
+                CustomStrategy v = StrategyState.Map[id].Clone();
                 yield return v;
             }
             List<CustomStrategy> profiles = Profiles();

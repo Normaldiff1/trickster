@@ -1332,9 +1332,12 @@ namespace Trickster
 				bool ownCurrentUsableHost = CustomStrategies.CurrentUsable(null, "www.example.org")
 					&& !CustomStrategies.CurrentUsable(CustomStrategies.Get(ownAutoIdA), "www.example.org")
 					&& CustomStrategies.CurrentUsable(CustomStrategies.Get(ownAutoIdA), "sub.example.org");
-				// Reload очищает отметки хоста; отметка для другой сети текущую сеть не задевает
+				// 2.31.2: перечитывание файла отметки хоста не стирает (это память сеанса); сбрасывает их только явный ClearSession
 				CustomStrategies.Reload();
-				bool ownHostFailedReload = !CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "www.example.org")
+				bool ownHostFailedReload = CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "www.example.org")
+					&& CustomStrategies.AutoTuneCustomIds("www.example.org").Length == 1;
+				StrategyState.ClearSession();
+				bool ownHostFailedCleared = !CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "www.example.org")
 					&& CustomStrategies.AutoTuneCustomIds("www.example.org").Length == 2;
 				CustomStrategies.NoteHostFailed(ownAutoA.Signature, "www.example.org", ownHostNet + "-other");
 				bool ownHostFailedOtherNet = !CustomStrategies.IsHostFailed(CustomStrategies.Get(ownAutoIdA), "www.example.org")
@@ -1365,7 +1368,7 @@ namespace Trickster
 					num++;
 					stringBuilder.AppendLine("FAIL автоподбор: отказ чужой/непроверенной своей или семейный кандидат в автоподборе считаются неверно");
 				}
-				else if (!ownHostFailedFilter || !ownHostFailedFamily || !ownHostFailedReload || !ownHostFailedOtherNet)
+				else if (!ownHostFailedFilter || !ownHostFailedFamily || !ownHostFailedReload || !ownHostFailedCleared || !ownHostFailedOtherNet)
 				{
 					num++;
 					stringBuilder.AppendLine("FAIL автоподбор: отказ семейной своей на хосте не исключает её из кандидатов хоста или задевает чужие хосты");
@@ -2355,8 +2358,8 @@ namespace Trickster
 					HandledAt.Clear();
 					RespLast.Clear();
 					RespBytes.Clear();
-					RespWant.Clear();
-					RespHead.Clear();
+
+
 					HandledHosts[hhLiveKey] = "youtubei.googleapis.com";
 					HandledAt[hhLiveKey] = hhNow.AddSeconds(-300.0);
 					HandledHosts[hhLiveRev] = "youtubei.googleapis.com";
@@ -2378,8 +2381,8 @@ namespace Trickster
 					HandledAt.Clear();
 					RespLast.Clear();
 					RespBytes.Clear();
-					RespWant.Clear();
-					RespHead.Clear();
+
+
 				}
 			}
 			catch
@@ -3179,6 +3182,9 @@ namespace Trickster
 					"host|legacy-net.example|3|" + text28,
 					"net-host|192.168.0.1 (Беспроводная сеть, 192.168.0.163, Home)|legacy-net.example|4|" + text28
 				});
+				// единое состояние уже есть — убираем его, чтобы Load перечитал старый файл приёмов (сценарий миграции)
+				string stateNet = Path.Combine(text21, StrategyState.StateFileName);
+				if (File.Exists(stateNet)) File.Delete(stateNet);
 				ReloadTricksForTest();
 				bool flag127 = GetHostTrick("legacy-net.example") == 3;
 				if (!SetHostTrick("legacy-net.example", 6, LocalNet) || GetHostTrick("legacy-net.example") != 6)
@@ -3214,7 +3220,2097 @@ namespace Trickster
 				{
 				}
 			}
-			// Приёмка убрана; осталась проверка сброса записей «без обхода» при старте движка.
+			// 2.31.0: единое состояние (engine-state.txt) — одна запись, старые файлы только снимки
+			try
+			{
+				bool stOk = false;
+				string stErr = null;
+				string stNetBefore = LocalNet;
+				string stDirBefore = StoreDirOverride;
+				string stDir = Path.Combine(Path.GetTempPath(), "zo-state-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+				try
+				{
+					Directory.CreateDirectory(stDir);
+					StoreDirOverride = stDir;
+					StrategyState.Load();
+					SetNetForTest("state-net-A");
+					string stNet = LocalNet;
+					CustomStrategy stSpec = new CustomStrategy();
+					stSpec.Cuts = "1,mid+3";
+					stSpec.Fakes = 2;
+					stSpec.Fool = 2;
+					int stId = CustomStrategies.Register(stSpec);
+					bool stReg = stId >= 100 && CustomStrategies.Get(stId) != null;
+					bool stFailed = CustomStrategies.NoteFailed(stSpec.Signature, stNet);
+					bool stHostFailed = CustomStrategies.NoteHostFailed(stSpec.Signature, "state.example", stNet);
+					bool stLearned = CommitLearnForTest("state.example", 3, stNet);
+					FlushTricksForTest();
+					bool stCand = ShadowLearn.AddCandidate("state.example", 5, stNet);
+					string stStatePath = Path.Combine(stDir, StrategyState.StateFileName);
+					string stStateText = File.Exists(stStatePath) ? File.ReadAllText(stStatePath) : "";
+					bool stSections = stStateText.Contains("[own]") && stStateText.Contains("[tried]") && stStateText.Contains("[tricks]") && stStateText.Contains("[candidates]")
+						&& stStateText.Contains(stId + "|" + stSpec.Signature + "|") && stStateText.Contains(stNet + "|state.example|5|");
+					bool stSnapshots = File.Exists(Path.Combine(stDir, "engine-strategies.txt")) && File.Exists(Path.Combine(stDir, "engine-strategies-tried.txt"))
+						&& File.Exists(Path.Combine(stDir, "engine-tricks.txt")) && File.Exists(Path.Combine(stDir, "engine-candidates.txt"));
+					lock (StrategyState.Gate)
+					{
+						StrategyState.FailChain["state.example"] = new StrategyState.FailChainState();
+					}
+					ShadowLearn.Reload();
+					bool stSessionKept = false;
+					lock (StrategyState.Gate) { stSessionKept = StrategyState.FailChain.ContainsKey("state.example"); }
+					bool stHostFailedKept = CustomStrategies.IsHostFailed(stSpec, "state.example");   // 2.31.2: перечитывание файла не стирает память отказов на хосте
+					StrategyState.ClearSession();
+					bool stSessionCleared = false;
+					lock (StrategyState.Gate) { stSessionCleared = !StrategyState.FailChain.ContainsKey("state.example"); }
+					bool stHostFailedCleared = !CustomStrategies.IsHostFailed(stSpec, "state.example");
+					// файл состояния потерян — Load читает снимки старых файлов и мигрирует их с резервной копией
+					File.Delete(stStatePath);
+					ReloadTricksForTest();
+					bool stRestored = CustomStrategies.Get(stId) != null && GetHostTrick("state.example") == 3 && CustomStrategies.IsFailed(stSpec.Signature)
+						&& ShadowLearn.Count() == 1 && File.Exists(stStatePath) && File.Exists(Path.Combine(stDir, "engine-tricks.txt.bak-2.31.0"));
+					// файл состояния повреждён — данные всё равно поднимаются из снимков
+					try { File.Delete(stStatePath + ".bak"); } catch { }   // 2.31.2: убираем .bak, чтобы проверить именно путь снимков
+					File.WriteAllText(stStatePath, "мусор");
+					ReloadTricksForTest();
+					bool stCorruptFallback = CustomStrategies.Get(stId) != null && GetHostTrick("state.example") == 3;
+					// 2.31.1: файл с верным заголовком, но обрезанный (только секция [own]) — частично не принимается, данные из снимков
+					File.WriteAllText(stStatePath, "# Trickster state v1\r\n[own]\r\n" + stId + "|" + stSpec.Signature + "|state.example|2026-12-28|1\r\n");
+					ReloadTricksForTest();
+					bool stTruncFallback = CustomStrategies.Get(stId) != null && GetHostTrick("state.example") == 3 && ShadowLearn.Count() == 1;
+					// 2.31.2: SetResult(ok) при ошибке записи откатывает все три поля (Host/Date/Verified), а не только Verified
+					CustomStrategy stOwnBefore = CustomStrategies.Get(stId);
+					string stOwnHost = stOwnBefore.Host;
+					string stOwnDate = stOwnBefore.Date;
+					bool stOwnVer = stOwnBefore.Verified;
+					File.Delete(stStatePath);
+					Directory.CreateDirectory(stStatePath);
+					bool stSetOkFailed = !CustomStrategies.SetResult(stId, "state.example", true);
+					CustomStrategy stOwnAfter = CustomStrategies.Get(stId);
+					bool stSetRollback = stSetOkFailed && stOwnAfter != null && stOwnAfter.Host == stOwnHost && stOwnAfter.Date == stOwnDate && stOwnAfter.Verified == stOwnVer;
+					Directory.Delete(stStatePath);
+					// 2.31.2: state повреждён, снимков нет — данные поднимаются из последней целой копии engine-state.txt.bak
+					File.WriteAllText(stStatePath, stStateText);
+					CommitLearnForTest("state.bak.example", 3, stNet);
+					FlushTricksForTest();
+					string[] stSnaps = new string[] { "engine-strategies.txt", "engine-strategies-tried.txt", "engine-tricks.txt", "engine-candidates.txt" };
+					string[] stSnapSaved = new string[stSnaps.Length];
+					for (int si = 0; si < stSnaps.Length; si++)
+					{
+						string sp = Path.Combine(stDir, stSnaps[si]);
+						stSnapSaved[si] = File.Exists(sp) ? File.ReadAllText(sp) : null;
+						if (File.Exists(sp)) File.Delete(sp);
+					}
+					File.WriteAllText(stStatePath, "# Trickster state v1\r\nмусор\r\n");
+					ReloadTricksForTest();
+					bool stBakFallback = CustomStrategies.Get(stId) != null && GetHostTrick("state.example") == 3 && ShadowLearn.Count() == 1;
+					for (int si = 0; si < stSnaps.Length; si++)
+					{
+						if (stSnapSaved[si] != null) File.WriteAllText(Path.Combine(stDir, stSnaps[si]), stSnapSaved[si]);
+					}
+					// 2.31.3 (ревью DeepSeek): state испорчен, но целы и .bak (предыдущее поколение A), и все четыре
+					// снимка (текущее поколение B) — читаются снимки, а не .bak: последние изменения не теряются
+					ReloadTricksForTest();
+					bool stSnapshotsNewer = GetHostTrick("state.bak.example") == 3 && GetHostTrick("state.example") == 3 && ShadowLearn.Count() == 1;
+					// 2.31.4 (ревью DeepSeek): снимки пишутся best-effort и могут отстать от state/.bak. Два успешных
+					// сохранения при заблокированной записи снимков (каталоги на месте *.tmp): state получает
+					// поколение N+2, .bak — N+1, снимки остаются N. При порче state читается более новое поколение
+					// из .bak, а не устаревшие снимки.
+					string[] stTmpBlock = new string[] { "engine-strategies.txt.tmp", "engine-strategies-tried.txt.tmp", "engine-tricks.txt.tmp", "engine-candidates.txt.tmp" };
+					for (int si = 0; si < stTmpBlock.Length; si++) Directory.CreateDirectory(Path.Combine(stDir, stTmpBlock[si]));
+					CommitLearnForTest("state.snap1.example", 3, stNet);
+					FlushTricksForTest();
+					CommitLearnForTest("state.snap2.example", 3, stNet);
+					FlushTricksForTest();
+					File.WriteAllText(stStatePath, "# Trickster state v1\r\nмусор\r\n");
+					ReloadTricksForTest();
+					bool stBakNewer = GetHostTrick("state.snap1.example") == 3 && GetHostTrick("state.snap2.example") != 3 && GetHostTrick("state.example") == 3;
+					// 2.31.4 (ревью DeepSeek, MINOR): state удалён, снимки старого поколения, .bak новее — читается .bak
+					File.Delete(stStatePath);
+					ReloadTricksForTest();
+					bool stNoStateBak = GetHostTrick("state.snap1.example") == 3 && GetHostTrick("state.snap2.example") != 3 && GetHostTrick("state.example") == 3;
+					// 2.31.4 (ревью DeepSeek, MINOR): state удалён, один снимок испорчен — тоже читается .bak
+					string stTricksSnap = Path.Combine(stDir, "engine-tricks.txt");
+					string stTricksSaved = File.Exists(stTricksSnap) ? File.ReadAllText(stTricksSnap) : null;
+					File.WriteAllText(stTricksSnap, "host|мусор\r\n");
+					ReloadTricksForTest();
+					bool stNoStateBadSnap = GetHostTrick("state.snap1.example") == 3 && GetHostTrick("state.example") == 3;
+					if (stTricksSaved != null) File.WriteAllText(stTricksSnap, stTricksSaved);
+					// 2.31.4 (ревью DeepSeek, NIT): поколение long.MaxValue не принимается (следующая запись ушла бы в минус)
+					File.WriteAllText(stStatePath, "# Trickster state v1\r\n# gen: 9223372036854775807\r\n[own]\r\n[tried]\r\n[tricks]\r\n[candidates]\r\n");
+					ReloadTricksForTest();
+					bool stGenOverflow = CustomStrategies.Get(stId) != null && GetHostTrick("state.example") == 3;
+					// 2.31.4 (ревью Kimi/DeepSeek, NIT): сохранение из состояния с поколением MaxGen не переполняет счётчик
+					FlushTricksForTest();
+					string stMaxSaved = File.Exists(stStatePath) ? File.ReadAllText(stStatePath) : "";
+					int stGenPos = stMaxSaved.IndexOf("# gen:", StringComparison.Ordinal);
+					int stGenEnd = stGenPos >= 0 ? stMaxSaved.IndexOf('\n', stGenPos) : -1;
+					if (stGenPos >= 0 && stGenEnd > stGenPos)
+					{
+						File.WriteAllText(stStatePath, stMaxSaved.Substring(0, stGenPos) + "# gen: 9223372036854775806" + stMaxSaved.Substring(stGenEnd));
+						ReloadTricksForTest();
+					}
+					CommitLearnForTest("state.maxgen.example", 3, stNet);
+					FlushTricksForTest();
+					string stMaxText = File.Exists(stStatePath) ? File.ReadAllText(stStatePath) : "";
+					bool stGenMaxSave = stMaxText.IndexOf("# gen: 9223372036854775806", StringComparison.Ordinal) >= 0 && stMaxText.IndexOf("# gen: 9223372036854775807", StringComparison.Ordinal) < 0;
+					ReloadTricksForTest();
+					bool stGenMaxReload = GetHostTrick("state.maxgen.example") == 3 && ShadowLearn.Count() == 1;
+					for (int si = 0; si < stTmpBlock.Length; si++) Directory.Delete(Path.Combine(stDir, stTmpBlock[si]));
+					// 2.31.1: деструктивные операции при ошибке записи оставляют состояние dirty — следующий Flush доносит изменение
+					File.Delete(stStatePath);
+					Directory.CreateDirectory(stStatePath);   // каталог на месте файла состояния — запись невозможна
+					int stReset = StrategyState.ResetLearnedTricks();
+					bool stResetMem = stReset >= 1 && GetHostTrick("state.example") != 3;
+					Directory.Delete(stStatePath);
+					FlushTricksForTest();
+					ReloadTricksForTest();
+					bool stResetDisk = GetHostTrick("state.example") != 3 && ShadowLearn.Count() == 1;
+					CommitLearnForTest("state.example", 3, stNet);
+					FlushTricksForTest();
+					File.Delete(stStatePath);
+					Directory.CreateDirectory(stStatePath);
+					StrategyState.ForgetHostTrick("state.example");
+					bool stForgetMem = GetHostTrick("state.example") != 3;
+					Directory.Delete(stStatePath);
+					FlushTricksForTest();
+					ReloadTricksForTest();
+					bool stForgetDisk = GetHostTrick("state.example") != 3;
+					SetHostTrick("state.off.example", 2, stNet);
+					lock (StrategyState.Gate)
+					{
+						StrategyState.TrickStamp["host|state.off.example"] = DateTime.Now.AddMinutes(-40);
+						StrategyState.TrickStamp["nh|" + StrategyState.NetHostKey(stNet, "state.off.example")] = DateTime.Now.AddMinutes(-40);
+					}
+					File.Delete(stStatePath);
+					Directory.CreateDirectory(stStatePath);
+					StrategyState.DropExpiredOff();
+					bool stExpiredMem = GetHostTrick("state.off.example") != 2;
+					Directory.Delete(stStatePath);
+					FlushTricksForTest();
+					ReloadTricksForTest();
+					bool stExpiredDisk = GetHostTrick("state.off.example") != 2;
+					SetHostTrick("state.off2.example", 2, stNet);
+					File.Delete(stStatePath);
+					Directory.CreateDirectory(stStatePath);
+					int stCleared = StrategyState.ClearOffRecords();
+					bool stOffMem = stCleared >= 1 && GetHostTrick("state.off2.example") != 2;
+					Directory.Delete(stStatePath);
+					FlushTricksForTest();
+					ReloadTricksForTest();
+					bool stOffDisk = GetHostTrick("state.off2.example") != 2;
+					// 2.31.2: старый трёхпольный формат кандидатов (host|trick|date) в engine-state.txt читается
+					File.WriteAllText(stStatePath, "# Trickster state v1\r\n[own]\r\n[tried]\r\n[tricks]\r\n[candidates]\r\nyoutube.com|3|2026-12-12\r\n");
+					ReloadTricksForTest();
+					bool stLegacyCand = ShadowLearn.Count() == 1;
+					bool stDirtyOk = stResetMem && stResetDisk && stForgetMem && stForgetDisk && stExpiredMem && stExpiredDisk && stOffMem && stOffDisk;
+					stOk = stReg && stFailed && stHostFailed && stHostFailedKept && stHostFailedCleared && stLearned && stCand && stSections && stSnapshots && stSessionKept && stSessionCleared && stRestored && stCorruptFallback && stTruncFallback && stSetRollback && stBakFallback && stSnapshotsNewer && stBakNewer && stNoStateBak && stNoStateBadSnap && stGenOverflow && stGenMaxSave && stGenMaxReload && stLegacyCand && stDirtyOk;
+					if (!stOk)
+					{
+						stErr = "reg=" + stReg + " failed=" + stFailed + " hostFailed=" + stHostFailed + "/" + stHostFailedKept + "/" + stHostFailedCleared + " learned=" + stLearned + " cand=" + stCand + " sections=" + stSections + " snapshots=" + stSnapshots + " sessionKept=" + stSessionKept + " sessionCleared=" + stSessionCleared + " restored=" + stRestored + " corrupt=" + stCorruptFallback + " trunc=" + stTruncFallback + " setRollback=" + stSetRollback + " bak=" + stBakFallback + " snapshotsNewer=" + stSnapshotsNewer + " bakNewer=" + stBakNewer + " noStateBak=" + stNoStateBak + " noStateBadSnap=" + stNoStateBadSnap + " genOverflow=" + stGenOverflow + " genMaxSave=" + stGenMaxSave + "/" + stGenMaxReload + " legacyCand=" + stLegacyCand + " reset=" + stResetMem + "/" + stResetDisk + " forget=" + stForgetMem + "/" + stForgetDisk + " expired=" + stExpiredMem + "/" + stExpiredDisk + " off=" + stOffMem + "/" + stOffDisk;
+					}
+				}
+				catch (Exception exSt)
+				{
+					stErr = exSt.Message;
+				}
+				finally
+				{
+					try
+					{
+						if (Directory.Exists(stDir))
+						{
+							foreach (string stFile in Directory.GetFiles(stDir)) File.Delete(stFile);
+						}
+						StrategyState.Load();
+					}
+					catch
+					{
+					}
+					StoreDirOverride = stDirBefore;
+					SetNetForTest(stNetBefore);
+					try { Directory.Delete(stDir, true); } catch { }
+				}
+				if (!stOk)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL состояние: " + stErr);
+				}
+				else
+				{
+					stringBuilder.AppendLine("ok   состояние: единый engine-state.txt, снимки старых файлов, миграция с резервной копией, сеансовая память, восстановление из снимков и .bak (поколения: снимки новее .bak и .bak новее снимков), повтор записи после сбоя");
+				}
+			}
+			catch (Exception exState)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL состояние: " + exState.Message);
+			}
+			// 2.31.5: успех приёма — пошедший поток, а не первый байт сервера
+			try
+			{
+				bool smOk = false;
+				string smErr = null;
+				string smNetBefore = LocalNet;
+				string smDirBefore = StoreDirOverride;
+				string smDir = Path.Combine(Path.GetTempPath(), "zo-stream-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+				try
+				{
+					Directory.CreateDirectory(smDir);
+					StoreDirOverride = smDir;
+					StrategyState.Load();
+					StrategyMetrics.Clear();
+					SetNetForTest("stream-net");
+					ResetWaveForTest();
+					string smNet = LocalNet;
+					long smOk0 = DiagStreamOk;
+					long smStall0 = DiagStreamStalled;
+					long smShort0 = DiagStreamShort;
+					byte[] smPkt = new byte[65536];
+					byte[] smHead = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 5000\r\n\r\n");
+					byte[] smSmallHead = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 300\r\n\r\n");
+					lock (Sync)
+					{
+						StreamReset();
+						HandledHosts.Clear();
+						HandledAt.Clear();
+						HandledHosts["sm1"] = "stream.ok.example";
+						HandledAt["sm1"] = DateTime.UtcNow;
+						smPkt[0] = 0x48;
+						StreamServer("sm1", smPkt, 0, 100, false, 40001, 1000u, DateTime.UtcNow.Ticks);
+					}
+					bool smFirst = StreamTrackedCount == 1 && DiagStreamOk == smOk0;
+					lock (Sync)
+					{
+						StreamServer("sm1", smPkt, 0, StreamOkBytes - 100, false, 40001, 1100u, DateTime.UtcNow.Ticks);
+					}
+					bool smVolume = DiagStreamOk == smOk0 + 1 && StreamTrackedCount == 0;
+					// Content-Length: заголовок разбирает сам поток, тело считается без заголовков
+					lock (Sync)
+					{
+						HandledHosts["sm2"] = "stream.len.example";
+						HandledAt["sm2"] = DateTime.UtcNow;
+						Buffer.BlockCopy(smHead, 0, smPkt, 0, smHead.Length);
+						StreamServer("sm2", smPkt, 0, smHead.Length + 1000, false, 40002, 2000u, DateTime.UtcNow.Ticks);
+						smPkt[0] = 0x48;
+						StreamServer("sm2", smPkt, 0, 3999, false, 40002, 2000u + (uint)(smHead.Length + 1000), DateTime.UtcNow.Ticks);
+					}
+					bool smLength = DiagStreamOk == smOk0 + 1 && StreamTrackedCount == 1;
+					lock (Sync)
+					{
+						StreamServer("sm2", smPkt, 0, 100, false, 40002, 2000u + (uint)(smHead.Length + 1000) + 3999u, DateTime.UtcNow.Ticks);
+					}
+					bool smLength2 = DiagStreamOk == smOk0 + 2 && StreamTrackedCount == 0;
+					lock (Sync)
+					{
+						HandledHosts["sm3"] = "stream.fin.example";
+						HandledAt["sm3"] = DateTime.UtcNow;
+						StreamServer("sm3", smPkt, 0, 600, false, 40003, 3000u, DateTime.UtcNow.Ticks);
+						StreamServer("sm3", smPkt, 0, 600, true, 40003, 3600u, DateTime.UtcNow.Ticks);
+					}
+					bool smFin = DiagStreamOk == smOk0 + 3;
+					lock (Sync)
+					{
+						HandledHosts["sm4"] = "stream.fin-short.example";
+						HandledAt["sm4"] = DateTime.UtcNow;
+						StreamServer("sm4", smPkt, 0, 100, true, 40004, 4000u, DateTime.UtcNow.Ticks);
+					}
+					bool smFinShort = DiagStreamShort == smShort0 + 1 && DiagStreamOk == smOk0 + 3;
+					// короткий ответ с Content-Length и FIN в одном пакете подтверждается: заголовок разобран раньше оценки
+					lock (Sync)
+					{
+						HandledHosts["sm4b"] = "stream.small.example";
+						HandledAt["sm4b"] = DateTime.UtcNow;
+						Buffer.BlockCopy(smSmallHead, 0, smPkt, 0, smSmallHead.Length);
+						StreamServer("sm4b", smPkt, 0, smSmallHead.Length + 300, true, 40008, 5000u, DateTime.UtcNow.Ticks);
+					}
+					bool smSmallCL = DiagStreamOk == smOk0 + 4 && DiagStreamShort == smShort0 + 1;
+					// ретрансмиссия сервера не добавляет байты (MAJOR DeepSeek 29.12.2026): тот же seq дважды — не успех
+					bool smRetrans = false;
+					bool smRetransOk = false;
+					lock (Sync)
+					{
+						HandledHosts["sm8"] = "stream.retr.example";
+						HandledAt["sm8"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("sm8", smPkt, 0, 5000, false, 40014, 50000u, DateTime.UtcNow.Ticks);
+						StreamServer("sm8", smPkt, 0, 5000, false, 40014, 50000u, DateTime.UtcNow.Ticks);
+						StreamServer("sm8", smPkt, 0, 5000, false, 40014, 50000u, DateTime.UtcNow.Ticks);
+						smRetrans = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 4;
+						StreamServer("sm8", smPkt, 0, 3192, false, 40014, 55000u, DateTime.UtcNow.Ticks);
+						smRetransOk = DiagStreamOk == smOk0 + 5 && StreamTrackedCount == 0;
+					}
+					// keep-alive: у второго ответа свой заголовок и своя длина (MINOR DeepSeek 29.12.2026)
+					bool smKeep = false;
+					bool smKeepOk = false;
+					byte[] smHead300 = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 300\r\n\r\n");
+					byte[] smHeadBig = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 100000\r\n\r\n");
+					lock (Sync)
+					{
+						HandledHosts["sm9"] = "stream.keepalive.example";
+						HandledAt["sm9"] = DateTime.UtcNow;
+						uint smSeq = 60000u;
+						Buffer.BlockCopy(smHead300, 0, smPkt, 0, smHead300.Length);
+						StreamServer("sm9", smPkt, 0, smHead300.Length + 300, false, 40015, smSeq, DateTime.UtcNow.Ticks);
+						smSeq += (uint)(smHead300.Length + 300);
+						bool smKeepFirst = DiagStreamOk == smOk0 + 6 && StreamTrackedCount == 0;
+						Buffer.BlockCopy(smHeadBig, 0, smPkt, 0, smHeadBig.Length);
+						StreamServer("sm9", smPkt, 0, smHeadBig.Length + 400, false, 40015, smSeq, DateTime.UtcNow.Ticks);
+						smSeq += (uint)(smHeadBig.Length + 400);
+						smKeep = smKeepFirst && StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 6;
+						smPkt[0] = 0x48;
+						StreamServer("sm9", smPkt, 0, 100000 - 400, false, 40015, smSeq, DateTime.UtcNow.Ticks);
+						smKeepOk = DiagStreamOk == smOk0 + 7 && StreamTrackedCount == 0;
+					}
+					// частично пришедшие данные (Bytes > 0) отказом приёма не считаются: клиент мог перестать читать
+					// (буфер плеера), а повторы сегмента — быть потерей пакетов, не связанной с приёмом
+					bool smPartial = false;
+					bool smStall = false;
+					bool smZeroOne = false;
+					bool smZeroDiff = false;
+					bool smSameSeqLen = false;
+					bool smOneSeg = false;
+					bool smNoRetrans = false;
+					List<StreamStall> smZEv = null;
+					SetHostTrick("stream.stall.example", 1, smNet);
+					SetHostTrick("stream.zerostall.example", 1, smNet);
+					SetHostTrick("stream.diffretr.example", 1, smNet);
+					SetHostTrick("stream.seqlen.example", 1, smNet);
+					lock (Sync)
+					{
+						HandledHosts["sm5"] = "stream.stall.example";
+						HandledAt["sm5"] = DateTime.UtcNow;
+						long smT0 = DateTime.UtcNow.Ticks;
+						StreamServer("sm5", smPkt, 0, 100, false, 40005, 6000u, smT0);
+						StreamClient("sm5", 44, 1000, smT0 + 5000000L);
+						StreamClient("sm5", 44, 1000, smT0 + 9000000L);
+						StreamClient("sm5", 44, 1000, smT0 + 14000000L);
+						StreamClient("sm5", 44, 1000, smT0 + 20000000L);
+						List<StreamStall> smLate = StreamTick(smT0 + 32000000L);
+						smPartial = smLate == null || smLate.Count == 0;
+						StreamTick(smT0 + 320000000L);
+						// сервер не отдал ни байта прикладных данных (только рукопожатие 0x16), клиент повторил
+						// один и тот же сегмент дважды → stall; один повтор или разные сегменты по разу — ещё нет
+						HandledHosts["smZ"] = "stream.zerostall.example";
+						HandledAt["smZ"] = DateTime.UtcNow;
+						long smTZ = DateTime.UtcNow.Ticks;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x16;
+						StreamServer("smZ", smPkt, 0, 500, false, 40006, 7000u, smTZ);
+						StreamClient("smZ", 60, 1000, smTZ + 2000000L);
+						StreamClient("smZ", 36, 1060, smTZ + 3000000L);
+						StreamClient("smZ", 36, 1060, smTZ + 8000000L);
+						List<StreamStall> smZEarly = StreamTick(smTZ + 32000000L);
+						smZeroOne = smZEarly == null || smZEarly.Count == 0;
+						StreamClient("smZ", 36, 1060, smTZ + 20000000L);
+						smZEv = StreamTick(smTZ + 33000000L);
+						smStall = smZEv != null && smZEv.Count == 1 && smZEv[0].Host == "stream.zerostall.example" && smZEv[0].Bytes == 0 && smZEv[0].ElapsedMs >= 3000 && smZEv[0].Trick == 1 && smZEv[0].Repeats == 2 && smZEv[0].Seq == 1060u;
+						// разные сегменты, повторённые по одному разу, потоком вставшим не делают
+						HandledHosts["smD"] = "stream.diffretr.example";
+						HandledAt["smD"] = DateTime.UtcNow;
+						long smTD = DateTime.UtcNow.Ticks;
+						smPkt[0] = 0x16;
+						StreamServer("smD", smPkt, 0, 500, false, 40007, 8000u, smTD);
+						StreamClient("smD", 60, 1000, smTD + 1000000L);
+						StreamClient("smD", 36, 1060, smTD + 2000000L);
+						StreamClient("smD", 36, 1096, smTD + 3000000L);
+						StreamClient("smD", 36, 1060, smTD + 8000000L);
+						StreamClient("smD", 36, 1096, smTD + 9000000L);
+						List<StreamStall> smDEv = StreamTick(smTD + 33000000L);
+						smZeroDiff = smDEv == null || smDEv.Count == 0;
+						StreamTick(smTD + 320000000L);
+						// тот же seq, но другая длина (частичный ретрансмит) — не повтор одного сегмента
+						HandledHosts["smSL"] = "stream.seqlen.example";
+						HandledAt["smSL"] = DateTime.UtcNow;
+						long smTS = DateTime.UtcNow.Ticks;
+						smPkt[0] = 0x16;
+						StreamServer("smSL", smPkt, 0, 500, false, 40008, 8500u, smTS);
+						StreamClient("smSL", 60, 1000, smTS + 1000000L);
+						StreamClient("smSL", 36, 1060, smTS + 2000000L);
+						StreamClient("smSL", 20, 1060, smTS + 3000000L);
+						StreamClient("smSL", 36, 1060, smTS + 8000000L);
+						List<StreamStall> smSLEv = StreamTick(smTS + 33000000L);
+						smSameSeqLen = smSLEv == null || smSLEv.Count == 0;
+						StreamTick(smTS + 320000000L);
+						HandledHosts["sm6"] = "stream.oneseg.example";
+						HandledAt["sm6"] = DateTime.UtcNow;
+						long smT1 = DateTime.UtcNow.Ticks;
+						StreamServer("sm6", smPkt, 0, 100, false, 40006, 7000u, smT1);
+						StreamClient("sm6", 44, 1000, smT1 + 5000000L);
+						List<StreamStall> smOne = StreamTick(smT1 + 40000000L);
+						smOneSeg = smOne == null || smOne.Count == 0;
+						// доводим поток до истечения TTL (30 с), чтобы в статистике не осталось незакрытых
+						StreamTick(smT1 + 320000000L);
+						// upload/keep-alive: два новых сегмента клиента — не ретрансмиссии, stall не ставим
+						HandledHosts["sm6b"] = "stream.noretrans.example";
+						HandledAt["sm6b"] = DateTime.UtcNow;
+						long smT1b = DateTime.UtcNow.Ticks;
+						StreamServer("sm6b", smPkt, 0, 500, false, 40009, 8000u, smT1b);
+						StreamClient("sm6b", 60, 1000, smT1b + 5000000L);
+						StreamClient("sm6b", 60, 1060, smT1b + 9000000L);
+						StreamClient("sm6b", 60, 1120, smT1b + 12000000L);
+						List<StreamStall> smNoRetr = StreamTick(smT1b + 40000000L);
+						smNoRetrans = smNoRetr == null || smNoRetr.Count == 0;
+						StreamTick(smT1b + 320000000L);
+					}
+					bool smStallCount = DiagStreamStalled == smStall0 + 1;
+					// TLS: рукопожатие (0x16) не в счёт, пока клиент не ответил; данные сервера после Finished считаются
+					bool smTls = false;
+					bool smTlsStall = false;
+					lock (Sync)
+					{
+						HandledHosts["smT"] = "stream.tls.example";
+						Array.Clear(smPkt, 0, 2048);
+						HandledAt["smT"] = DateTime.UtcNow;
+						long smTT = DateTime.UtcNow.Ticks;
+						smPkt[0] = 0x16;
+						StreamServer("smT", smPkt, 0, 5000, false, 40010, 9000u, smTT);
+						bool tlsNoHandshake = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 7;
+						StreamClient("smT", 60, 1000, smTT + 5000000L);
+						smPkt[0] = 0x17;
+						StreamServer("smT", smPkt, 0, 500, false, 40010, 14000u, smTT + 6000000L);
+						bool tlsAppData = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 7;
+						StreamServer("smT", smPkt, 0, StreamOkBytes - 500, false, 40010, 14500u, smTT + 7000000L);
+						smTls = tlsNoHandshake && tlsAppData && DiagStreamOk == smOk0 + 8 && StreamTrackedCount == 0;
+						SetHostTrick("stream.tlsstall.example", 3, smNet);
+						HandledHosts["smT2"] = "stream.tlsstall.example";
+						HandledAt["smT2"] = DateTime.UtcNow;
+						long smTT2 = DateTime.UtcNow.Ticks;
+						smPkt[0] = 0x16;
+						StreamServer("smT2", smPkt, 0, 500, false, 40011, 20000u, smTT2);
+						StreamClient("smT2", 60, 1000, smTT2 + 2000000L);
+						smPkt[0] = 0x17;
+						StreamServer("smT2", smPkt, 0, 1533, false, 40011, 20500u, smTT2 + 3000000L);
+						StreamClient("smT2", 36, 1060, smTT2 + 4000000L);
+						StreamClient("smT2", 36, 1060, smTT2 + 9000000L);
+						StreamClient("smT2", 36, 1060, smTT2 + 14000000L);
+						List<StreamStall> smTlsEv = StreamTick(smTT2 + 33000000L);
+						// 1533 байта прикладных данных уже пришли — это не отказ приёма (буфер/пауза клиента)
+						smTlsStall = smTlsEv == null || smTlsEv.Count == 0;
+						StreamTick(smTT2 + 320000000L);
+					}
+					// TLS-признак живёт на соединении: после истечения потока (рукопожатие не закончено)
+					// следующие 0x17 снова не считаются до ответа клиента (MINOR DeepSeek 29.12.2026)
+					bool smTlsAfter = false;
+					lock (Sync)
+					{
+						HandledHosts["smT3"] = "stream.tlsafter.example";
+						HandledAt["smT3"] = DateTime.UtcNow;
+						long smTT3 = DateTime.UtcNow.Ticks;
+						smPkt[0] = 0x16;
+						StreamServer("smT3", smPkt, 0, 5000, false, 40016, 70000u, smTT3);
+						StreamTick(smTT3 + 310000000L);
+						bool smT3Expired = StreamTrackedCount == 0;
+						smPkt[0] = 0x17;
+						StreamServer("smT3", smPkt, 0, StreamOkBytes, false, 40016, 75000u, smTT3 + 320000000L);
+						bool smT3Hidden = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 8;
+						StreamClient("smT3", 60, 1000, smTT3 + 330000000L);
+						StreamServer("smT3", smPkt, 0, StreamOkBytes, false, 40016, 75000u + StreamOkBytes, smTT3 + 340000000L);
+						smTlsAfter = smT3Expired && smT3Hidden && DiagStreamOk == smOk0 + 9 && StreamTrackedCount == 0;
+					}
+					// out-of-order: сегмент, пришедший раньше уже учтённого, добавляет свою непокрытую часть,
+					// перекрытие — нет (MINOR DeepSeek 29.12.2026)
+					bool smOoo = false;
+					bool smOverlap = false;
+					lock (Sync)
+					{
+						HandledHosts["smO"] = "stream.ooo.example";
+						HandledAt["smO"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						// реальный out-of-order: сначала приходит поздний сегмент, затем ранний
+						StreamServer("smO", smPkt, 0, 3000, false, 40020, 55000u, DateTime.UtcNow.Ticks);
+						StreamServer("smO", smPkt, 0, 5000, false, 40020, 50000u, DateTime.UtcNow.Ticks);
+						bool smOooTracked = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 9;
+						StreamServer("smO", smPkt, 0, 200, false, 40020, 58000u, DateTime.UtcNow.Ticks);
+						smOoo = smOooTracked && DiagStreamOk == smOk0 + 10 && StreamTrackedCount == 0;
+						HandledHosts["smV"] = "stream.overlap.example";
+						HandledAt["smV"] = DateTime.UtcNow;
+						StreamServer("smV", smPkt, 0, 3000, false, 40021, 60000u, DateTime.UtcNow.Ticks);
+						StreamServer("smV", smPkt, 0, 2000, false, 40021, 60500u, DateTime.UtcNow.Ticks);
+						smOverlap = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 10;
+						StreamTick(DateTime.UtcNow.Ticks + 320000000L);
+					}
+					// ретрансмиссия первого сегмента заголовка не дублирует байты: Content-Length разбирается,
+					// короткий ответ подтверждается по телу, а не ложным FIN-порогом (MINOR DeepSeek 29.12.2026)
+					bool smHdr = false;
+					byte[] smPad = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nX-Pad: " + new string('x', 1200) + "\r\nContent-Length: 5000\r\n\r\n");
+					lock (Sync)
+					{
+						HandledHosts["smH"] = "stream.hdrretr.example";
+						HandledAt["smH"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						Buffer.BlockCopy(smPad, 0, smPkt, 0, 1000);
+						StreamServer("smH", smPkt, 0, 1000, false, 40022, 70000u, DateTime.UtcNow.Ticks);
+						StreamServer("smH", smPkt, 0, 1000, false, 40022, 70000u, DateTime.UtcNow.Ticks);
+						Buffer.BlockCopy(smPad, 1000, smPkt, 0, smPad.Length - 1000);
+						StreamServer("smH", smPkt, 0, smPad.Length - 1000, false, 40022, 71000u, DateTime.UtcNow.Ticks);
+						bool smHdrWait = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 10;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("smH", smPkt, 0, 5000, false, 40022, 71000u + (uint)(smPad.Length - 1000), DateTime.UtcNow.Ticks);
+						smHdr = smHdrWait && DiagStreamOk == smOk0 + 11 && StreamTrackedCount == 0;
+					}
+					// заголовок по seq: вторая часть пришла раньше первой — после закрытия пропуска Content-Length
+					// разбирается, короткое тело подтверждает поток (MINOR Kimi и DeepSeek 29.12.2026)
+					bool smHdr2 = false;
+					byte[] smHead2 = Encoding.ASCII.GetBytes("HTTP/1.1 200 OK\r\nContent-Length: 500\r\n\r\n");
+					int smSplit = 20;
+					lock (Sync)
+					{
+						HandledHosts["smH2"] = "stream.hdrord.example";
+						HandledAt["smH2"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						Buffer.BlockCopy(smHead2, smSplit, smPkt, 0, smHead2.Length - smSplit);
+						StreamServer("smH2", smPkt, 0, smHead2.Length - smSplit, false, 40023, 80000u + (uint)smSplit, DateTime.UtcNow.Ticks);
+						bool smHdr2Tail = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 11;
+						Buffer.BlockCopy(smHead2, 0, smPkt, 0, smSplit);
+						StreamServer("smH2", smPkt, 0, smSplit, false, 40023, 80000u, DateTime.UtcNow.Ticks);
+						bool smHdr2Joined = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 11;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("smH2", smPkt, 0, 500, false, 40023, 80000u + (uint)smHead2.Length, DateTime.UtcNow.Ticks);
+						smHdr2 = smHdr2Tail && smHdr2Joined && StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 12;
+					}
+					// переиспользованный 4-tuple: новое TLS-соединение не наследует Tls=false от прежнего HTTP-потока
+					// (MINOR DeepSeek 29.12.2026)
+					bool smReuse = false;
+					lock (Sync)
+					{
+						HandledHosts["smR4"] = "stream.reuse.example";
+						HandledAt["smR4"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("smR4", smPkt, 0, 100, false, 40024, 100000u, DateTime.UtcNow.Ticks);
+						StreamServer("smR4", smPkt, 0, StreamOkBytes, false, 40024, 100100u, DateTime.UtcNow.Ticks);
+						bool smReuseFirst = DiagStreamOk == smOk0 + 13 && StreamTrackedCount == 0;
+						smPkt[0] = 0x16;
+						StreamServer("smR4", smPkt, 0, StreamOkBytes, false, 40024, 200000u, DateTime.UtcNow.Ticks);
+						bool smReuseTls = smReuseFirst && StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 13;
+						StreamClient("smR4", 60, 1000, DateTime.UtcNow.Ticks);
+						smPkt[0] = 0x17;
+						StreamServer("smR4", smPkt, 0, 200, false, 40024, 208192u, DateTime.UtcNow.Ticks);
+						bool smReuseTracked = smReuseTls && StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 13;
+						StreamTick(DateTime.UtcNow.Ticks + 320000000L);
+						// TLS → открытый текст на том же 4-tuple: признак TLS сбрасывается, поток снова считается
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("smR4", smPkt, 0, 100, false, 40024, 300000u, DateTime.UtcNow.Ticks);
+						StreamServer("smR4", smPkt, 0, StreamOkBytes, false, 40024, 300100u, DateTime.UtcNow.Ticks);
+						smReuse = smReuseTracked && StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 14;
+					}
+					// post-handshake запись 0x16 на установленном TLS-соединении не сбрасывает готовность
+					// (MINOR DeepSeek 29.12.2026)
+					bool smPostHs = false;
+					lock (Sync)
+					{
+						HandledHosts["smPH"] = "stream.posths.example";
+						HandledAt["smPH"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x16;
+						StreamServer("smPH", smPkt, 0, 500, false, 40026, 90000u, DateTime.UtcNow.Ticks);
+						StreamClient("smPH", 60, 1000, DateTime.UtcNow.Ticks);
+						smPkt[0] = 0x17;
+						StreamServer("smPH", smPkt, 0, StreamOkBytes, false, 40026, 90500u, DateTime.UtcNow.Ticks);
+						bool smPostHsFirst = StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 15;
+						smPkt[0] = 0x16;
+						smPkt[5] = 4;
+						StreamServer("smPH", smPkt, 0, 100, false, 40026, 100000u, DateTime.UtcNow.Ticks);
+						bool smPostHsNew = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 15;
+						smPkt[0] = 0x17;
+						StreamServer("smPH", smPkt, 0, StreamOkBytes, false, 40026, 100100u, DateTime.UtcNow.Ticks);
+						smPostHs = smPostHsFirst && smPostHsNew && StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 16;
+					}
+					// переполнение 32-битного seq: диапазоны через границу не теряются, ретрансмиссия не считается
+					// новыми байтами (NIT DeepSeek 29.12.2026)
+					bool smWrap = false;
+					lock (Sync)
+					{
+						HandledHosts["smW"] = "stream.wrap.example";
+						HandledAt["smW"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("smW", smPkt, 0, 5000, false, 40025, 0xFFFFFF00u, DateTime.UtcNow.Ticks);
+						StreamServer("smW", smPkt, 0, 3000, false, 40025, 0x1288u, DateTime.UtcNow.Ticks);
+						bool smWrap8k = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 16;
+						StreamServer("smW", smPkt, 0, 5000, false, 40025, 0xFFFFFF00u, DateTime.UtcNow.Ticks);
+						bool smWrapRetr = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 16;
+						StreamServer("smW", smPkt, 0, 200, false, 40025, 0x1E40u, DateTime.UtcNow.Ticks);
+						smWrap = smWrap8k && smWrapRetr && DiagStreamOk == smOk0 + 17 && StreamTrackedCount == 0;
+					}
+					// заголовок с пропуском между началом и хвостом: хвост, начало, середина — собирается по seq
+					// (MINOR DeepSeek 29.12.2026)
+					bool smHdr3 = false;
+					lock (Sync)
+					{
+						HandledHosts["smH3"] = "stream.hdrgap.example";
+						HandledAt["smH3"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						Buffer.BlockCopy(smHead2, 20, smPkt, 0, 20);
+						StreamServer("smH3", smPkt, 0, 20, false, 40027, 120020u, DateTime.UtcNow.Ticks);
+						Buffer.BlockCopy(smHead2, 0, smPkt, 0, 10);
+						StreamServer("smH3", smPkt, 0, 10, false, 40027, 120000u, DateTime.UtcNow.Ticks);
+						bool smHdr3Gap = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 17;
+						Buffer.BlockCopy(smHead2, 10, smPkt, 0, 10);
+						StreamServer("smH3", smPkt, 0, 10, false, 40027, 120010u, DateTime.UtcNow.Ticks);
+						bool smHdr3Joined = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 17;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("smH3", smPkt, 0, 500, false, 40027, 120000u + (uint)smHead2.Length, DateTime.UtcNow.Ticks);
+						smHdr3 = smHdr3Gap && smHdr3Joined && StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 18;
+					}
+					// тело пришло раньше начала заголовка: начало и середина дозаписываются слева по seq
+					bool smHdr4 = false;
+					lock (Sync)
+					{
+						HandledHosts["smH4"] = "stream.bodyfirst.example";
+						HandledAt["smH4"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x48;
+						StreamServer("smH4", smPkt, 0, 500, false, 40028, 140040u, DateTime.UtcNow.Ticks);
+						bool smHdr4Body = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 18;
+						Buffer.BlockCopy(smHead2, 20, smPkt, 0, 20);
+						StreamServer("smH4", smPkt, 0, 20, false, 40028, 140020u, DateTime.UtcNow.Ticks);
+						Buffer.BlockCopy(smHead2, 0, smPkt, 0, 10);
+						StreamServer("smH4", smPkt, 0, 10, false, 40028, 140000u, DateTime.UtcNow.Ticks);
+						bool smHdr4Gap = StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 18;
+						Buffer.BlockCopy(smHead2, 10, smPkt, 0, 10);
+						StreamServer("smH4", smPkt, 0, 10, false, 40028, 140010u, DateTime.UtcNow.Ticks);
+						smHdr4 = smHdr4Body && smHdr4Gap && StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 19;
+					}
+					// новое TLS-рукопожатие на переиспользованном 4-tuple после прежнего TLS без FIN:
+					// ServerHello не считается данными, пока клиент снова не ответит (MINOR DeepSeek 29.12.2026)
+					bool smTlsReuse = false;
+					lock (Sync)
+					{
+						HandledHosts["smTR"] = "stream.tlsreuse.example";
+						HandledAt["smTR"] = DateTime.UtcNow;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x16;
+						smPkt[5] = 2;
+						StreamServer("smTR", smPkt, 0, 500, false, 40029, 200000u, DateTime.UtcNow.Ticks);
+						StreamClient("smTR", 60, 1000, DateTime.UtcNow.Ticks);
+						smPkt[0] = 0x17;
+						StreamServer("smTR", smPkt, 0, StreamOkBytes, false, 40029, 200500u, DateTime.UtcNow.Ticks);
+						bool smTlsReuseFirst = StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 20;
+						Array.Clear(smPkt, 0, 2048);
+						smPkt[0] = 0x16;
+						smPkt[5] = 2;
+						StreamServer("smTR", smPkt, 0, StreamOkBytes, false, 40029, 400000u, DateTime.UtcNow.Ticks);
+						bool smTlsReuseHs = smTlsReuseFirst && StreamTrackedCount == 1 && DiagStreamOk == smOk0 + 20;
+						StreamClient("smTR", 60, 2000, DateTime.UtcNow.Ticks);
+						smPkt[0] = 0x17;
+						StreamServer("smTR", smPkt, 0, StreamOkBytes, false, 40029, 408192u, DateTime.UtcNow.Ticks);
+						smTlsReuse = smTlsReuseHs && StreamTrackedCount == 0 && DiagStreamOk == smOk0 + 21;
+					}
+					// событие «поток встал» переключает приём 1 (fake) → 3 (fake+multisplit+seqovl)
+					if (smZEv != null && smZEv.Count > 0) StreamApplyStall(smZEv[0]);
+					int smAfter = GetHostTrick("stream.zerostall.example");
+					bool smFailover = smAfter == 3;
+					// второй поток того же хоста в окне дедупликации приём не двигает (3 → 4 не происходит)
+					StreamApplyStall(new StreamStall { Host = "stream.zerostall.example", Trick = 3, Bytes = 0, ElapsedMs = 3300 });
+					bool smDedupe = GetHostTrick("stream.zerostall.example") == 3;
+					// событие от потока, шедшего под другим приёмом, отказ не пишет, приём не двигает и окно дедупликации не занимает
+					SetHostTrick("stream.mismatch.example", 3, smNet);
+					StreamApplyStall(new StreamStall { Host = "stream.mismatch.example", Trick = 1, Bytes = 60, ElapsedMs = 4000 });
+					bool smMismatch = GetHostTrick("stream.mismatch.example") == 3 && !StrategyState.FailChain.ContainsKey("stream.mismatch.example");
+					StreamApplyStall(new StreamStall { Host = "stream.mismatch.example", Trick = 3, Bytes = 60, ElapsedMs = 4000 });
+					bool smMismatchThen = GetHostTrick("stream.mismatch.example") == 4;
+					// гонка: приём сменили между событием stall и его применением — событие от прежнего приёма
+					// ничего не двигает (MINOR Kimi 29.12.2026), а следующее событие уже нового приёма обрабатывается
+					ResetWaveForTest();
+					SetHostTrick("stream.raced.example", 3, smNet);
+					StreamStall smStale = new StreamStall();
+					smStale.Host = "stream.raced.example";
+					smStale.Trick = 3;
+					smStale.Bytes = 60;
+					smStale.ElapsedMs = 4000;
+					SetHostTrick("stream.raced.example", 4, smNet);
+					StreamApplyStall(smStale);
+					bool smStaleOk = GetHostTrick("stream.raced.example") == 4 && !StrategyState.FailChain.ContainsKey("stream.raced.example");
+					StreamApplyStall(new StreamStall { Host = "stream.raced.example", Trick = 4, Bytes = 60, ElapsedMs = 4000 });
+					bool smStaleThen = GetHostTrick("stream.raced.example") == 5;
+					// Failover не обработал событие (сеть не определена) — отметка «stall обработан» снимается,
+					// следующее настоящее событие не подавляется (NIT DeepSeek 29.12.2026)
+					bool smRelease = false;
+					SetHostTrick("stream.release.example", 0, smNet);
+					SetNetForTest("");
+					StreamApplyStall(new StreamStall { Host = "stream.release.example", Trick = 0, Bytes = 60, ElapsedMs = 4000 });
+					bool smReleaseSame = GetHostTrick("stream.release.example") == 0;
+					SetNetForTest(smNet);
+					StreamApplyStall(new StreamStall { Host = "stream.release.example", Trick = 0, Bytes = 60, ElapsedMs = 4000 });
+					smRelease = smReleaseSame && GetHostTrick("stream.release.example") != 0;
+					// голосовые медиа-хосты не трогаем
+					int smVoiceBefore = TrickOrDefault("finland14094.discord.media");
+					StreamApplyStall(new StreamStall { Host = "finland14094.discord.media", Trick = smVoiceBefore, Bytes = 50, ElapsedMs = 5000 });
+					bool smVoice = TrickOrDefault("finland14094.discord.media") == smVoiceBefore;
+					// 2.31.19: поток самого релея приём не двигает — релей сам просит смену после исчерпания адресов
+					ResetWaveForTest();
+					SetHostTrick("stream.relay.example", 3, smNet);
+					StreamApplyStall(new StreamStall { Host = "stream.relay.example", Trick = 3, Bytes = 0, ElapsedMs = 4000, Relay = true });
+					bool smRelayQuiet = GetHostTrick("stream.relay.example") == 3 && !StrategyState.FailChain.ContainsKey("stream.relay.example");
+					// «без обхода» не трогаем
+					SetHostTrick("stream.off.example", 2, smNet);
+					StreamApplyStall(new StreamStall { Host = "stream.off.example", Trick = 2, Bytes = 50, ElapsedMs = 5000 });
+					bool smOff = GetHostTrick("stream.off.example") == 2;
+					// своя стратегия: на своём хосте — отказ в сети (NoteFailed), на чужом — только отметка хоста
+					CustomStrategy smOwn = new CustomStrategy();
+					smOwn.Cuts = "mid";
+					smOwn.Fakes = 3;
+					smOwn.Fool = 3;
+					int smOwnId = CustomStrategies.Register(smOwn);
+					bool smOwnSet = smOwnId >= 100 && CustomStrategies.SetResult(smOwnId, "stream.own.example", true);
+					bool smOwnHost = smOwnSet && SetHostTrick("stream.own.example", smOwnId, smNet);
+					StreamApplyStall(new StreamStall { Host = "stream.own.example", Trick = smOwnId, Bytes = 60, ElapsedMs = 4000 });
+					bool smOwnFailed = smOwnSet && CustomStrategies.IsFailed(smOwn.Signature) && GetHostTrick("stream.own.example") != smOwnId;
+					CustomStrategy smOwn2 = new CustomStrategy();
+					smOwn2.Cuts = "mid+4";
+					smOwn2.Fakes = 3;
+					smOwn2.Fool = 3;
+					int smOwn2Id = CustomStrategies.Register(smOwn2);
+					bool smOwn2Set = smOwn2Id >= 100 && CustomStrategies.SetResult(smOwn2Id, "stream.owner2.example", true);
+					bool smForeignHost = smOwn2Set && SetHostTrick("stream.foreign.example", smOwn2Id, smNet);
+					StreamApplyStall(new StreamStall { Host = "stream.foreign.example", Trick = smOwn2Id, Bytes = 60, ElapsedMs = 4000 });
+					CustomStrategy smOwn2Stored = smOwn2Set ? CustomStrategies.Get(smOwn2Id) : null;
+					bool smForeign = smOwn2Stored != null && CustomStrategies.IsHostFailed(smOwn2Stored, "stream.foreign.example") && !CustomStrategies.IsFailed(smOwn2.Signature);
+					// своя стратегия, но приём уже сменился до применения stall: отказ не пишется ни в сеть, ни на хост
+					CustomStrategy smOwn3 = new CustomStrategy();
+					smOwn3.Cuts = "mid";
+					smOwn3.Fakes = 4;
+					smOwn3.Fool = 3;
+					int smOwn3Id = CustomStrategies.Register(smOwn3);
+					bool smOwn3Set = smOwn3Id >= 100 && CustomStrategies.SetResult(smOwn3Id, "stream.own3.example", true) && SetHostTrick("stream.own3.example", smOwn3Id, smNet);
+					SetHostTrick("stream.own3.example", 3, smNet);
+					StreamApplyStall(new StreamStall { Host = "stream.own3.example", Trick = smOwn3Id, Bytes = 60, ElapsedMs = 4000 });
+					CustomStrategy smOwn3Stored = smOwn3Set ? CustomStrategies.Get(smOwn3Id) : null;
+					bool smOwnStale = smOwn3Set && smOwn3Stored != null && !CustomStrategies.IsFailed(smOwn3.Signature) && !CustomStrategies.IsHostFailed(smOwn3Stored, "stream.own3.example");
+					// успех другого потока того же хоста защищает от устаревшего stall-события
+					SetHostTrick("stream.race.example", 3, smNet);
+					lock (Sync)
+					{
+						HandledHosts["smR"] = "stream.race.example";
+						HandledAt["smR"] = DateTime.UtcNow;
+						smPkt[0] = 0x48;
+						StreamServer("smR", smPkt, 0, StreamOkBytes, false, 40012, 30000u, DateTime.UtcNow.Ticks);
+					}
+					StreamApplyStall(new StreamStall { Host = "stream.race.example", Trick = 3, Bytes = 100, ElapsedMs = 3300 });
+					bool smRecentOk = GetHostTrick("stream.race.example") == 3 && !StrategyState.FailChain.ContainsKey("stream.race.example");
+					// выключатель StreamConfirmOn=false на ходу сбрасывает накопленные потоки и не судит их
+					bool smConfirmOff = false;
+					lock (Sync)
+					{
+						HandledHosts["smD"] = "stream.offswitch.example";
+						HandledAt["smD"] = DateTime.UtcNow;
+						StreamServer("smD", smPkt, 0, 100, false, 40013, 40000u, DateTime.UtcNow.Ticks);
+					}
+					bool smOffTracked = StreamTrackedCount == 1;
+					StreamConfirmOn = false;
+					lock (Sync)
+					{
+						List<StreamStall> smOffEv = StreamTick(DateTime.UtcNow.Ticks + 50000000L);
+						smConfirmOff = smOffTracked && (smOffEv == null || smOffEv.Count == 0) && StreamTrackedCount == 0;
+					}
+					StreamConfirmOn = true;
+					// фоновая проба (BeginProbe…EndProbe) и её порт в окне исключения не создают поток и не двигают приём
+					BeginProbe("stream.probe.example", 100, 40201);
+					lock (Sync)
+					{
+						HandledHosts["smP"] = "stream.probe.example";
+						HandledAt["smP"] = DateTime.UtcNow;
+						StreamServer("smP", smPkt, 0, 100, false, 40201, 50000u, DateTime.UtcNow.Ticks);
+						StreamServer("smP", smPkt, 0, StreamOkBytes, false, 40201, 50100u, DateTime.UtcNow.Ticks);
+					}
+					EndProbe();
+					bool smProbe = StreamTrackedCount == 0;
+					lock (Sync)
+					{
+						StreamServer("smP", smPkt, 0, 100, false, 40201, 60000u, DateTime.UtcNow.Ticks);
+					}
+					bool smProbeEx = StreamTrackedCount == 0;
+					// калибровка (пробные потоки автоподбора) в статистику потока не идёт
+					Calibrating = true;
+					lock (Sync)
+					{
+						HandledHosts["smC"] = "stream.calib.example";
+						HandledAt["smC"] = DateTime.UtcNow;
+						StreamServer("smC", smPkt, 0, 100, false, 40301, 70000u, DateTime.UtcNow.Ticks);
+					}
+					Calibrating = false;
+					bool smCalib = StreamTrackedCount == 0;
+					// подтверждённый поток снимает цепочку отказов хоста
+					CommitLearnForTest("stream.ok.example", 3, smNet);
+					lock (StrategyState.Gate)
+					{
+						StrategyState.FailChainState smChain = new StrategyState.FailChainState();
+						smChain.Net = smNet;
+						StrategyState.FailChain["stream.ok.example"] = smChain;
+					}
+					bool smChainBefore = StrategyState.FailChain.ContainsKey("stream.ok.example");
+					lock (Sync)
+					{
+						HandledHosts["sm7"] = "stream.ok.example";
+						HandledAt["sm7"] = DateTime.UtcNow;
+						StreamServer("sm7", smPkt, 0, StreamOkBytes, false, 40007, 90000u, DateTime.UtcNow.Ticks);
+					}
+					bool smChainCleared = !StrategyState.FailChain.ContainsKey("stream.ok.example");
+					// seq для StreamClient берётся из TCP-заголовка, а не из payload (баг 2.31.6: читался payload[4..7])
+					bool smTcpSeq = false;
+					lock (Sync)
+					{
+						StreamReset();
+						HandledHosts.Clear();
+						HandledAt.Clear();
+						byte[] tpPkt = new byte[20 + 20 + 140];
+						tpPkt[0] = 0x45;
+						tpPkt[2] = (byte)(tpPkt.Length >> 8);
+						tpPkt[3] = (byte)(tpPkt.Length & 0xFF);
+						tpPkt[8] = 64;
+						tpPkt[9] = 6;
+						tpPkt[12] = 10;
+						tpPkt[16] = 10;
+						tpPkt[19] = 3;
+						tpPkt[20] = 0xC0;
+						tpPkt[22] = 0x01;
+						tpPkt[23] = 0xBB;
+						tpPkt[24] = 0x12;
+						tpPkt[25] = 0x34;
+						tpPkt[26] = 0x56;
+						tpPkt[27] = 0x78;
+						tpPkt[32] = 0x50;
+						tpPkt[40] = 0x99;
+						tpPkt[44] = 0x01;
+						tpPkt[45] = 0x01;
+						tpPkt[46] = 0x17;
+						tpPkt[47] = 0x03;
+						string tpKey = FlowKey(tpPkt, 20);
+						HandledHosts[tpKey] = "stream.seq.example";
+						HandledAt[tpKey] = DateTime.UtcNow;
+						StreamServer(tpKey, tpPkt, 40, 100, false, 40021, 1000u, DateTime.UtcNow.Ticks);
+						TryPayload(tpPkt, (uint)tpPkt.Length, new byte[80], 20, 20);
+						TryPayload(tpPkt, (uint)tpPkt.Length, new byte[80], 20, 20);
+						StreamFlow tpFlow;
+						smTcpSeq = StreamFlows.TryGetValue(tpKey, out tpFlow) && tpFlow.MaxRepeat == 1 && tpFlow.RepeatSeq == 0x12345678u;
+					}
+					// этап 4 (2.31.8): ACK-детектор — сервер не подтверждает данные клиента дольше порога
+					bool smAckStall = false;
+					bool smAckOnce = false;
+					bool smAckNo = false;
+					bool smAckPart = false;
+					bool smAckTtfb = false;
+					bool smAckVoice = false;
+					bool smAckOff = false;
+					bool smAckHandled = false;
+					bool smAckUnavail = false;
+					bool smAckRetr = false;
+					bool smAckPend = false;
+					bool smAckPendStale = false;
+					bool smAckTtfbNet = false;
+					bool smAckData = false;
+					bool smAckTrick = false;
+					bool smAckOld = false;
+					bool smAckStaleAck = false;
+					bool smAckProbe = false;
+					bool smAckClean = false;
+					bool smAckHttp = false;
+					bool smAckTryHttp = false;
+					AckStall smAckEv = null;
+					AckStall smAckTrickEv = null;
+					ResetWaveForTest();
+					SetHostTrick("stream.ack.example", 1, smNet);
+					lock (Sync)
+					{
+						StreamReset();
+						HandledHosts.Clear();
+						HandledAt.Clear();
+						HandledTrick.Clear();
+						AckWatchOn = true;
+						AckWatchAvailable = true;
+						long at0 = DateTime.UtcNow.Ticks;
+						DateTime atNow = new DateTime(at0);
+						// 1) 100 Б отправлено, сервер молчит: до 2 с (порог по умолчанию) события нет, после — есть
+						HandledHosts["smA"] = "stream.ack.example";
+						HandledAt["smA"] = atNow;
+						AckWatchClient("smA", 100, 1000u, 40031, at0);
+						bool ackEarly = AckWatchTick(at0 + 15000000L) == null;
+						List<AckStall> ackList = AckWatchTick(at0 + 21000000L);
+						if (ackList != null && ackList.Count == 1)
+						{
+							smAckEv = ackList[0];
+						}
+						smAckStall = ackEarly && smAckEv != null && smAckEv.Host == "stream.ack.example" && smAckEv.Trick == 1 && smAckEv.UnackedBytes == 100 && smAckEv.UnackedMs >= 2000;
+						// одно событие на эпизод: без новых данных повторного нет
+						smAckOnce = AckWatchTick(at0 + 30000000L) == null;
+						// 2) сервер подтвердил всё — события нет
+						HandledHosts["smB"] = "stream.ackb.example";
+						HandledAt["smB"] = atNow;
+						AckWatchClient("smB", 100, 1000u, 40032, at0);
+						AckWatchServerAck("smB", 1100u, at0 + 500000L);
+						smAckNo = AckWatchTick(at0 + 50000000L) == null;
+						// 3) подтверждена часть: остаток ждёт порог от момента последнего ACK
+						HandledHosts["smC"] = "stream.ackc.example";
+						HandledAt["smC"] = atNow;
+						AckWatchClient("smC", 100, 1000u, 40033, at0);
+						AckWatchServerAck("smC", 1050u, at0 + 500000L);
+						bool ackPartEarly = AckWatchTick(at0 + 10000000L) == null;
+						List<AckStall> ackPart = AckWatchTick(at0 + 22000000L);
+						smAckPart = ackPartEarly && ackPart != null && ackPart.Count == 1 && ackPart[0].Host == "stream.ackc.example" && ackPart[0].UnackedBytes == 50 && ackPart[0].MaxAck == 1050u;
+						// 4) порог адаптивный: TTFB 1000 мс → 3000 мс
+						AckWatchNoteTtfb("stream.ackttfb.example", 1000.0);
+						HandledHosts["smD"] = "stream.ackttfb.example";
+						HandledAt["smD"] = atNow;
+						AckWatchClient("smD", 100, 1000u, 40034, at0);
+						bool ackTtfbEarly = AckWatchTick(at0 + 25000000L) == null;
+						List<AckStall> ackTtfb = AckWatchTick(at0 + 32000000L);
+						smAckTtfb = ackTtfbEarly && ackTtfb != null && ackTtfb.Count == 1 && ackTtfb[0].UnackedMs >= 3000;
+						// 5) голос не наблюдается
+						HandledHosts["smV"] = "finland14094.discord.media";
+						HandledAt["smV"] = atNow;
+						AckWatchClient("smV", 100, 1000u, 40035, at0);
+						smAckVoice = AckWatchTick(at0 + 50000000L) == null;
+						// 6) выключатель на ходу: события нет, накопленное сброшено (после включения его уже нет)
+						HandledHosts["smE"] = "stream.acke.example";
+						HandledAt["smE"] = atNow;
+						AckWatchClient("smE", 100, 1000u, 40036, at0);
+						AckWatchOn = false;
+						bool ackOffTick = AckWatchTick(at0 + 25000000L) == null;
+						AckWatchOn = true;
+						smAckOff = ackOffTick && AckWatchTick(at0 + 25000000L) == null;
+						// 7) новый обработанный запрос/соединение (MarkDone) закрывает прежний учёт
+						HandledHosts["smF"] = "stream.ackf.example";
+						HandledAt["smF"] = atNow;
+						AckWatchClient("smF", 100, 1000u, 40037, at0);
+						AckWatchOnHandled("smF");
+						bool ackHandled = AckWatchTick(at0 + 25000000L) == null;
+						// 8) сброс движка (StreamReset) чистит и учёт ACK
+						HandledHosts["smG"] = "stream.ackg.example";
+						HandledAt["smG"] = atNow;
+						AckWatchClient("smG", 100, 1000u, 40038, at0);
+						StreamReset();
+						smAckHandled = ackHandled && AckWatchTick(at0 + 25000000L) == null;
+						// 10) наблюдатель ACK недоступен: данные не учитываются, события нет
+						AckWatchAvailable = false;
+						HandledHosts["smU"] = "stream.acku.example";
+						HandledAt["smU"] = atNow;
+						AckWatchClient("smU", 100, 1000u, 40039, at0);
+						bool ackUnavailTick = AckWatchTick(at0 + 25000000L) == null;
+						AckWatchAvailable = true;
+						smAckUnavail = ackUnavailTick && AckWatchTick(at0 + 25000000L) == null;
+						// 11) ретрансмит того же сегмента после события его не повторяет; новые данные — новый эпизод
+						HandledHosts["smR2"] = "stream.ackretr.example";
+						HandledAt["smR2"] = atNow;
+						AckWatchClient("smR2", 100, 1000u, 40040, at0);
+						bool ackRetrFirst = AckWatchTick(at0 + 21000000L) != null;
+						AckWatchClient("smR2", 100, 1000u, 40040, at0 + 30000000L);
+						bool ackRetrRepeat = AckWatchTick(at0 + 55000000L) == null;
+						AckWatchClient("smR2", 50, 1100u, 40040, at0 + 60000000L);
+						List<AckStall> ackRetrNew = AckWatchTick(at0 + 83000000L);
+						smAckRetr = ackRetrFirst && ackRetrRepeat && ackRetrNew != null && ackRetrNew.Count == 1 && ackRetrNew[0].Host == "stream.ackretr.example" && ackRetrNew[0].UnackedBytes == 150;
+						// 12) ACK раньше первого клиентского сегмента: полный — события нет; частичный — остаток ждёт порог; старый (до seq) — не в счёт
+						HandledHosts["smP2"] = "stream.ackpend.example";
+						HandledAt["smP2"] = atNow;
+						AckWatchServerAck("smP2", 1100u, at0 + 1000000L);
+						AckWatchClient("smP2", 100, 1000u, 40041, at0 + 1500000L);
+						bool ackPendFull = AckWatchTick(at0 + 50000000L) == null;
+						HandledHosts["smP3"] = "stream.ackpendpart.example";
+						HandledAt["smP3"] = atNow;
+						AckWatchServerAck("smP3", 1050u, at0 + 1000000L);
+						AckWatchClient("smP3", 100, 1000u, 40042, at0 + 1500000L);
+						bool ackPendPartEarly = AckWatchTick(at0 + 15000000L) == null;
+						List<AckStall> ackPendPart = AckWatchTick(at0 + 23000000L);
+						smAckPend = ackPendFull && ackPendPartEarly && ackPendPart != null && ackPendPart.Count == 1 && ackPendPart[0].UnackedBytes == 50 && ackPendPart[0].MaxAck == 1050u;
+						HandledHosts["smP4"] = "stream.ackpendold.example";
+						HandledAt["smP4"] = atNow;
+						AckWatchServerAck("smP4", 900u, at0 + 1000000L);
+						AckWatchClient("smP4", 100, 1000u, 40043, at0 + 1500000L);
+						List<AckStall> ackPendOld = AckWatchTick(at0 + 23000000L);
+						smAckPendStale = ackPendOld != null && ackPendOld.Count == 1 && ackPendOld[0].UnackedBytes == 100;
+						// 13) TTFB учится по сети: в другой сети старый быстрый замер не снижает порог
+						AckWatchNoteTtfb("stream.acknet.example", 1000.0);
+						HandledHosts["smN"] = "stream.acknet.example";
+						HandledAt["smN"] = atNow;
+						SetNetForTest("stream-net-2");
+						AckWatchClient("smN", 100, 1000u, 40044, at0);
+						bool ackNetEarly = AckWatchTick(at0 + 15000000L) == null;
+						List<AckStall> ackNet = AckWatchTick(at0 + 21000000L);
+						SetNetForTest(smNet);
+						smAckTtfbNet = ackNetEarly && ackNet != null && ackNet.Count == 1 && ackNet[0].Host == "stream.acknet.example";
+						// 14) TTFB учится и при StreamConfirm=0: ответ сервера через 2500 мс → порог 4000 (клип), не 2000
+						HandledHosts["smD2"] = "stream.ackdata.example";
+						HandledAt["smD2"] = atNow;
+						StreamConfirmOn = false;
+						AckWatchServerData("smD2", "stream.ackdata.example", 40045, at0 + 25000000L);
+						AckWatchClient("smD2", 100, 1000u, 40045, at0 + 26000000L);
+						bool ackDataEarly = AckWatchTick(at0 + 61000000L) == null;
+						List<AckStall> ackData = AckWatchTick(at0 + 67000000L);
+						StreamConfirmOn = true;
+						smAckData = ackDataEarly && ackData != null && ackData.Count == 1 && ackData[0].Host == "stream.ackdata.example" && ackData[0].UnackedMs >= 4000;
+						// 15) приём соединения фиксируется в MarkDone: старый поток после смены приёма хоста не валит новый приём
+						SetHostTrick("stream.acktrick.example", 1, smNet);
+						HandledHosts["smTk"] = "stream.acktrick.example";
+						HandledAt["smTk"] = atNow;
+						HandledTrick["smTk"] = 1;
+						SetHostTrick("stream.acktrick.example", 3, smNet);
+						AckWatchClient("smTk", 100, 1000u, 40046, at0);
+						List<AckStall> ackTrick = AckWatchTick(at0 + 21000000L);
+						if (ackTrick != null && ackTrick.Count == 1)
+						{
+							smAckTrickEv = ackTrick[0];
+						}
+						smAckTrick = smAckTrickEv != null && smAckTrickEv.Host == "stream.acktrick.example" && smAckTrickEv.Trick == 1;
+						// 16) старый ACK не откатывает уже подтверждённое: 1100, затем 1050 → MaxAck 1100, остаток 100 Б
+						HandledHosts["smOld"] = "stream.ackold.example";
+						HandledAt["smOld"] = atNow;
+						AckWatchClient("smOld", 200, 1000u, 40047, at0);
+						AckWatchServerAck("smOld", 1100u, at0 + 50000000L);
+						AckWatchServerAck("smOld", 1050u, at0 + 60000000L);
+						List<AckStall> ackOld = AckWatchTick(at0 + 260000000L);
+						smAckOld = ackOld != null && ackOld.Count == 1 && ackOld[0].Host == "stream.ackold.example" && ackOld[0].MaxAck == 1100u && ackOld[0].UnackedBytes == 100;
+						// 17) ACK меньше начала наблюдаемых данных (от прошлого соединения на том же 4-tuple) не принимается
+						HandledHosts["smStaleAck"] = "stream.ackstaleack.example";
+						HandledAt["smStaleAck"] = atNow;
+						AckWatchClient("smStaleAck", 100, 1000u, 40048, at0);
+						AckWatchServerAck("smStaleAck", 500u, at0 + 50000000L);
+						List<AckStall> ackStaleA = AckWatchTick(at0 + 260000000L);
+						smAckStaleAck = ackStaleA != null && ackStaleA.Count == 1 && ackStaleA[0].Host == "stream.ackstaleack.example" && ackStaleA[0].MaxAck == 0u && ackStaleA[0].UnackedBytes == 100;
+						// 18) probe-порт исключается из ACK-наблюдателя
+						BeginProbe("stream.ackprobe.example", 1, 49153);
+						HandledHosts["smPr"] = "stream.ackprobe.example";
+						HandledAt["smPr"] = atNow;
+						AckWatchClient("smPr", 100, 1000u, 49153, at0);
+						bool ackProbe = AckWatchTick(at0 + 260000000L) == null;
+						EndProbe();
+						smAckProbe = ackProbe;
+						// 19) MarkDone с handled=false снимает ACK-учёт потока
+						HandledHosts["smClean"] = "stream.ackclean.example";
+						HandledAt["smClean"] = atNow;
+						AckWatchClient("smClean", 100, 1000u, 40049, at0);
+						MarkDone("smClean", null, false, 0u, null);
+						bool ackClean = AckWatchTick(at0 + 260000000L) == null;
+						smAckClean = ackClean;
+						// 20) первый HTTP-запрос: после MarkDone(handled) поток учитывается ACK-наблюдателем
+						MarkDone("smHttp", null, true, 1000u, "stream.ackhttp.example");
+						AckWatchClient("smHttp", 100, 1000u, 40050, at0);
+						List<AckStall> ackHttp = AckWatchTick(at0 + 260000000L);
+						smAckHttp = ackHttp != null && ackHttp.Count == 1 && ackHttp[0].Host == "stream.ackhttp.example";
+						// 21) сквозной путь TryPayload→TryHttp: первый запрос ставит поток на ACK-учёт с длиной запроса до MarkDone
+						byte[] hpText = Encoding.ASCII.GetBytes("GET / HTTP/1.1\r\nHost: www.youtube.com\r\n\r\n");
+						byte[] hpPkt = new byte[20 + 20 + hpText.Length];
+						hpPkt[0] = 0x45;
+						hpPkt[2] = (byte)(hpPkt.Length >> 8);
+						hpPkt[3] = (byte)(hpPkt.Length & 0xFF);
+						hpPkt[8] = 64;
+						hpPkt[9] = 6;
+						hpPkt[12] = 10;
+						hpPkt[15] = 2;
+						hpPkt[16] = 10;
+						hpPkt[19] = 3;
+						hpPkt[20] = 0x9C;
+						hpPkt[21] = 0x73;
+						hpPkt[22] = 0x01;
+						hpPkt[23] = 0xBB;
+						hpPkt[24] = 0x00;
+						hpPkt[25] = 0x00;
+						hpPkt[26] = 0x13;
+						hpPkt[27] = 0x88;
+						hpPkt[32] = 0x50;
+						hpPkt[33] = 0x18;
+						hpPkt[34] = 0xFF;
+						hpPkt[35] = 0xFF;
+						Buffer.BlockCopy(hpText, 0, hpPkt, 40, hpText.Length);
+						string hpKey = FlowKey(hpPkt, 20);
+						HandledHosts.Remove(hpKey);
+						HandledAt.Remove(hpKey);
+						HandledTrick.Remove(hpKey);
+						List<TestSeg> hpSink = new List<TestSeg>();
+						_testSink = hpSink;
+						string[] hpTargetsOld = _targets;
+						_targets = new string[] { "youtube.com" };
+						try
+						{
+							TryPayload(hpPkt, (uint)hpPkt.Length, new byte[80], 20, 20);
+						}
+						finally
+						{
+							_testSink = null;
+							_targets = hpTargetsOld;
+						}
+						List<AckStall> ackTry = AckWatchTick(DateTime.UtcNow.Ticks + 260000000L);
+						smAckTryHttp = hpSink.Count > 0 && HandledHosts.ContainsKey(hpKey) && HandledHosts[hpKey] == "www.youtube.com" && ackTry != null && ackTry.Count == 1 && ackTry[0].Host == "www.youtube.com" && ackTry[0].UnackedBytes == hpText.Length && HandledTrick.ContainsKey(hpKey) && HandledTrick[hpKey] == ackTry[0].Trick;
+					}
+					// 9) событие применяется как stall: приём 1 (fake) → 3; устаревшее событие старого приёма — мимо
+					if (smAckEv != null)
+					{
+						AckApplyStall(smAckEv);
+					}
+					bool smAckFail = GetHostTrick("stream.ack.example") == 3;
+					AckApplyStall(new AckStall { Host = "stream.ack.example", Trick = 1, UnackedMs = 2500, UnackedBytes = 100 });
+					bool smAckStale = GetHostTrick("stream.ack.example") == 3;
+					if (smAckTrickEv != null)
+					{
+						AckApplyStall(smAckTrickEv);
+					}
+					bool smAckTrickOk = smAckTrick && GetHostTrick("stream.acktrick.example") == 3;
+					// 10) массовый затык: несколько разных хостов в одной пачке — не отказ приёма и не волна
+					bool smBurst;
+					{
+						ResetWaveForTest();
+						SetHostTrick("burst-a.example", 1);
+						SetHostTrick("burst-b.example", 1);
+						SetHostTrick("burst-c.example", 1);
+						NoteHostFail("burst-a.example");
+						NoteHostFail("burst-b.example");
+						bool burstTwo = !InWave;
+						long burstNow = DateTime.UtcNow.Ticks;
+						List<StreamStall> burstStalls = new List<StreamStall>();
+						burstStalls.Add(new StreamStall { Host = "burst-a.example", Trick = 1, Bytes = 0, ElapsedMs = 3300 });
+						burstStalls.Add(new StreamStall { Host = "burst-b.example", Trick = 1, Bytes = 0, ElapsedMs = 3300 });
+						burstStalls.Add(new StreamStall { Host = "burst-c.example", Trick = 1, Bytes = 0, ElapsedMs = 3300 });
+						bool burstSuppress = StallBurstBatch(burstStalls, null, burstNow);
+						bool burstActive = StallBurstActive(burstNow);
+						NoteHostFail("burst-d.example");
+						NoteHostFail("burst-e.example");
+						NoteHostFail("burst-f.example");
+						bool burstNoWave = !InWave;
+						List<StreamStall> burstSingle = new List<StreamStall>();
+						burstSingle.Add(new StreamStall { Host = "burst-g.example", Trick = 1, Bytes = 0, ElapsedMs = 3300 });
+						bool burstQuiet = StallBurstBatch(burstSingle, null, burstNow + 10000000L);
+						bool burstLater = !StallBurstBatch(burstSingle, null, burstNow + 160000000L);
+						bool burstEnded = !StallBurstActive(burstNow + 160000000L);
+						ResetWaveForTest();
+						smBurst = burstTwo && burstSuppress && burstActive && burstNoWave && burstQuiet && burstLater && burstEnded && !InWave && GetHostTrick("burst-a.example") == 1;
+					}
+					// 11) пассивный рейтинг приёмов (2.31.10): EWMA, затухание, порядок кандидатов, сохранение, старый файл без [metrics]
+					bool smMet;
+					string metWhy = "";
+					{
+						StrategyMetrics.Clear();
+						string mNet = LocalNet;
+						StrategyMetrics.NoteOutcome(mNet, "metrics.example", 3, true, 120.0, 500000.0, 900.0);
+						StrategyMetrics.NoteOutcome(mNet, "metrics.example", 3, true, 180.0, 300000.0, 1100.0);
+						bool metEwma = Math.Abs(StrategyMetrics.TtfbForTest("metrics.example", 3) - 135.0) < 0.01;
+						double scGood = StrategyMetrics.Score(mNet, "metrics.example", 3);
+						double scUnknown = StrategyMetrics.Score(mNet, "metrics.example", 0);
+						bool metGood = scGood > scUnknown + 0.1;
+						StrategyMetrics.NoteOutcome(mNet, "metrics.example", 0, false, 0.0, 0.0, 0.0);
+						StrategyMetrics.NoteOutcome(mNet, "metrics.example", 0, false, 0.0, 0.0, 0.0);
+						bool metBad = StrategyMetrics.Score(mNet, "metrics.example", 0) < 0.5;
+						string metDesc = StrategyMetrics.Describe("metrics.example", 3);
+						bool metDescOk = metDesc.IndexOf("TTFB ~135", StringComparison.Ordinal) >= 0 && metDesc.IndexOf("успехов 2", StringComparison.Ordinal) >= 0;
+						StrategyMetrics.AgeForTest(mNet, "metrics.example", 3, 72.0 * 3600.0);
+						double scAged = StrategyMetrics.Score(mNet, "metrics.example", 3);
+						bool metDecay = scAged < scGood && scAged > 0.5;
+						StrategyState.AddCandidate("metrics.example", 0, mNet);
+						StrategyState.AddCandidate("metrics.example", 3, mNet);
+						int[] metCand = StrategyState.CandidatesFor("metrics.example", mNet);
+						bool metOrder = metCand.Length == 2 && metCand[0] == 3 && metCand[1] == 0;
+						StrategyState.AddCandidate("metrics2.example", 5, mNet);
+						StrategyState.AddCandidate("metrics2.example", 1, mNet);
+						int[] metCand2 = StrategyState.CandidatesFor("metrics2.example", mNet);
+						bool metStable = metCand2.Length == 2 && metCand2[0] == 5 && metCand2[1] == 1;
+						// имя с '|' и с переводом строки не должно ломать построчный формат файла состояния (MINOR DeepSeek 29.12.2026)
+						StrategyMetrics.NoteOutcome(mNet, "pipe|host.example", 7, true, 50.0, 100000.0, 200.0);
+						StrategyMetrics.NoteOutcome(mNet, "bad\nhost.example", 7, true, 50.0, 100000.0, 200.0);
+						bool metSaved = StrategyState.Save();
+						StrategyState.Load();
+						double scLoaded = StrategyMetrics.Score(mNet, "metrics.example", 3);
+						bool metPersist = metSaved && Math.Abs(scLoaded - scAged) < 0.02 && StrategyMetrics.Count == 3;
+						bool metPipe = StrategyMetrics.Score(mNet, "pipe|host.example", 7) > 0.5;
+						string metNetWas = LocalNet;
+						// PublishNetKey добавляет префикс "v2:" — сохраняем его, меняем только регистр
+						string metUpper = mNet.StartsWith("v2:", StringComparison.Ordinal) ? "v2:" + mNet.Substring(3).ToUpperInvariant() : mNet.ToUpperInvariant();
+						SetNetForTest(metUpper);
+						int metSnapCount = StrategyMetrics.Snapshot(50).Length;
+						SetNetForTest(metNetWas);
+						bool metSnapCase = metSnapCount == 3;
+						bool metOld = false;
+						string metPath = Path.Combine(StoreDirOverride, StrategyState.StateFileName);
+						string metText = File.ReadAllText(metPath);
+						int metCut = metText.IndexOf("[metrics]", StringComparison.Ordinal);
+						if (metCut > 0)
+						{
+							File.WriteAllText(metPath, metText.Substring(0, metCut), new UTF8Encoding(false));
+							StrategyState.Load();
+							int[] metOldCand = StrategyState.CandidatesFor("metrics.example", mNet);
+							metOld = metOldCand.Length == 2 && StrategyMetrics.Count == 0;
+						}
+						// битая строка [metrics] откатывает состояние на снимки, кандидаты остаются
+						bool metBroken = false;
+						if (metCut > 0)
+						{
+							File.WriteAllText(metPath, metText.Insert(metCut + "[metrics]".Length, "\nbroken|line"), new UTF8Encoding(false));
+							StrategyState.Load();
+							// откат уходит на .bak или снимки (что новее) — важно, что состояние цело и кандидаты на месте
+							metBroken = StrategyState.CandidatesFor("metrics.example", mNet).Length == 2 && (StrategyMetrics.Count == 0 || StrategyMetrics.Count == 3);
+						}
+						// лимит 4096 записей: лишняя вытесняет самую старую
+						StrategyMetrics.Clear();
+						for (int pi = 0; pi < 4200; pi++)
+						{
+							StrategyMetrics.NoteOutcome(mNet, "prune.example", pi, true, 10.0, 1000.0, 100.0);
+						}
+						bool metPrune = StrategyMetrics.Count == 4096;
+						StrategyMetrics.Clear();
+						smMet = metEwma && metGood && metBad && metDescOk && metDecay && metOrder && metStable && metPersist && metOld && metPipe && metSnapCase && metBroken && metPrune;
+						metWhy = " ewma=" + metEwma + " good=" + metGood + " bad=" + metBad + " desc=" + metDescOk + " decay=" + metDecay + " order=" + metOrder + " stable=" + metStable + " persist=" + metPersist + " old=" + metOld + " pipe=" + metPipe + " snap=" + metSnapCase + "/" + metSnapCount + " broken=" + metBroken + " prune=" + metPrune;
+					}
+					// 2.31.12: диагностика соединения — классификатор, таблица «исход → приёмы», секция [diag]
+					bool smDiag;
+					string diagWhy = "";
+					{
+						string dNet = LocalNet;
+						DpiDiag.Outcome dRH = DpiDiag.Outcome.ResetAtHello, dRA = DpiDiag.Outcome.ResetAfterHello, dST = DpiDiag.Outcome.StallAfterHello;
+						bool dCls = DpiDiag.Classify(true, false, false, false, true, false) == dRH
+							&& DpiDiag.Classify(true, false, false, false, false, true) == DpiDiag.Outcome.NoAnswer
+							&& DpiDiag.Classify(true, true, false, false, true, false) == dRA
+							&& DpiDiag.Classify(true, true, false, false, false, true) == dST
+							&& DpiDiag.Classify(true, true, false, true, false, false) == DpiDiag.Outcome.Truncated
+							&& DpiDiag.Classify(true, true, true, true, false, false) == DpiDiag.Outcome.Ok
+							&& DpiDiag.Classify(false, false, false, false, false, true) == DpiDiag.Outcome.ConnectFailed
+							&& DpiDiag.Classify(true, true, true, true, false, true) == DpiDiag.Outcome.Ok
+							&& DpiDiag.Classify(true, true, false, true, false, true) == dST          // данные были, потом таймаут
+							&& DpiDiag.Classify(true, true, false, true, true, false) == DpiDiag.Outcome.Truncated;   // данные были, потом обрыв
+						bool dIsDpi = DpiDiag.IsDpi(dRH) && DpiDiag.IsDpi(dRA) && DpiDiag.IsDpi(dST) && DpiDiag.IsDpi(DpiDiag.Outcome.Truncated)
+							&& !DpiDiag.IsDpi(DpiDiag.Outcome.NoAnswer) && !DpiDiag.IsDpi(DpiDiag.Outcome.ConnectFailed) && !DpiDiag.IsDpi(DpiDiag.Outcome.Ok) && !DpiDiag.IsDpi(DpiDiag.Outcome.None);
+						bool dHope = DpiDiag.Hopeless(DpiDiag.Outcome.ConnectFailed) && !DpiDiag.Hopeless(dRH) && !DpiDiag.Hopeless(DpiDiag.Outcome.NoAnswer) && !DpiDiag.Hopeless(DpiDiag.Outcome.Ok);
+						int[] dO1 = DpiDiag.OrderFor(dST, true);
+						int[] dO2 = DpiDiag.OrderFor(dRA, false);
+						int[] dO3 = DpiDiag.OrderFor(DpiDiag.Outcome.ConnectFailed, true);
+						int[] dO4 = DpiDiag.OrderFor(DpiDiag.Outcome.Ok, false);
+						bool dOrd = dO1.Length == 9 && dO1[0] == 3 && dO1[1] == 4 && dO1[2] == 15
+							&& dO2.Length == 6 && dO2[0] == 3 && dO2[1] == 4 && dO2[2] == 5 && dO2[5] == 0
+							&& dO3.Length == 9 && dO3[0] == 3 && dO3[5] == 6
+							&& dO4.Length == 6 && dO4[0] == 3 && dO4[1] == 0;
+						int[] dOR = DpiDiag.OrderFor(dRH, false);
+						bool dOrdReset = dOR.Length == 6 && dOR[0] == 0 && dOR[1] == 1 && dOR[5] == 4;
+						int[] dRe = DpiDiag.ReorderAfterDiag(new int[] { 3, 0, 1, 4, 5, 6 }, dST, false, 3, new HashSet<int> { 3, 0 });
+						int[] dRe2 = DpiDiag.ReorderAfterDiag(new int[] { 3, 0, 1, 4, 5, 6 }, dST, true, 3, new HashSet<int> { 3, 4, 0 });
+						bool dReorder = dRe.Length == 4 && dRe[0] == 4 && dRe[1] == 5 && dRe[2] == 6 && dRe[3] == 1
+							&& dRe2.Length == 6 && dRe2[0] == 15 && dRe2[5] == 1;
+						// ошибки пробы: TLS-ошибка без обрыва — не DPI, чистый FIN не считается обрывом
+						bool dEx = MainForm.ProbeFailureKind(new System.Security.Authentication.AuthenticationException("tls")) == 0
+							&& MainForm.ProbeFailureKind(new System.IO.IOException("io")) == 2
+							&& MainForm.ProbeFailureKind(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.ConnectionReset)) == 2
+							&& MainForm.ProbeFailureKind(new System.Net.Sockets.SocketException((int)System.Net.Sockets.SocketError.TimedOut)) == 1;
+						bool dDesc = DpiDiag.Describe(dRH).IndexOf("ClientHello", StringComparison.Ordinal) >= 0
+							&& DpiDiag.Describe(dST).IndexOf("поток", StringComparison.Ordinal) >= 0
+							&& DpiDiag.Describe(DpiDiag.Outcome.ConnectFailed).Length > 0
+							&& DpiDiag.Describe(DpiDiag.Outcome.None).Length > 0;
+						bool dValid = DpiDiag.ValidLine("net|host.example|2|3|100") && !DpiDiag.ValidLine("net|host.example|9|3|100")
+							&& !DpiDiag.ValidLine("net|host.example|1|3|100") && !DpiDiag.ValidLine("net|host.example|6|3|100") && !DpiDiag.ValidLine("net|host.example|7|3|100")
+							&& !DpiDiag.ValidLine("net|host.example|2|3") && !DpiDiag.ValidLine("|host.example|2|3|100")
+							&& !DpiDiag.ValidLine("net|host.example|-1|3|100") && !DpiDiag.ValidLine("net|host.example|2|x|100");
+						DpiDiag.Clear();
+						DpiDiag.Note(dNet, "diag.example", 3, dRH);
+						DpiDiag.Note(dNet, "diag.example", 4, dST);          // перезапись последнего исхода
+						DpiDiag.Note(dNet, "diag.example", 5, DpiDiag.Outcome.Ok);   // не подпись DPI — не пишется
+						DpiDiag.Note(dNet, "diag3.example", 5, DpiDiag.Outcome.NoAnswer);      // не подпись DPI — не пишется
+						DpiDiag.Note(dNet, "diag4.example", 5, DpiDiag.Outcome.ConnectFailed); // не подпись DPI — не пишется
+						DpiDiag.Note("", "diag5.example", 5, dRH);                            // пустая сеть отвергается ValidLine — не пишется
+						bool dNote = DpiDiag.Count == 1 && DpiDiag.LastFor(dNet, "diag.example") == dST;
+						DpiDiag.Note(dNet, "diag2.example", 5, dRA);
+						bool dSaved = StrategyState.Save();
+						StrategyState.Load();
+						bool dPersist = dSaved && DpiDiag.Count == 2 && DpiDiag.LastFor(dNet, "diag.example") == dST && DpiDiag.LastFor(dNet, "diag2.example") == dRA;
+						DpiDiag.AgeForTest(dNet, "diag2.example", DpiDiag.TtlSec + 10);
+						bool dTtl = DpiDiag.LastFor(dNet, "diag2.example") == DpiDiag.Outcome.None;
+						DpiDiag.Note(dNet, "diag2.example", 5, dRA);
+						bool dSaved2 = StrategyState.Save();
+						// старый файл без [diag] читается: диагностика пуста, кандидаты целы
+						bool dOld = false;
+						string dPath = Path.Combine(StoreDirOverride, StrategyState.StateFileName);
+						string dText = File.ReadAllText(dPath);
+						int dCut = dText.IndexOf("[diag]", StringComparison.Ordinal);
+						if (dCut > 0)
+						{
+							File.WriteAllText(dPath, dText.Substring(0, dCut), new UTF8Encoding(false));
+							StrategyState.Load();
+							dOld = DpiDiag.Count == 0 && StrategyState.CandidatesFor("metrics.example", dNet).Length == 2;
+						}
+						// битая строка [diag] откатывает состояние на снимки старых файлов; диагностика — best-effort и остаётся пустой
+						bool dBroken = false;
+						if (dSaved2 && dCut > 0)
+						{
+							File.WriteAllText(dPath, dText.Insert(dCut + "[diag]".Length, "\nbroken|line"), new UTF8Encoding(false));
+							StrategyState.Load();
+							dBroken = StrategyState.CandidatesFor("metrics.example", dNet).Length == 2 && DpiDiag.Count == 0;
+						}
+						// лимит записей: лишние вытесняют самые старые
+						DpiDiag.Clear();
+						for (int di = 0; di < DpiDiag.MaxEntries + 8; di++) DpiDiag.Note(dNet, "prune" + di + ".example", 3, dRA);
+						bool dPrune = DpiDiag.Count == DpiDiag.MaxEntries;
+						DpiDiag.Clear();
+						smDiag = dCls && dIsDpi && dHope && dOrd && dOrdReset && dReorder && dEx && dDesc && dValid && dNote && dPersist && dTtl && dOld && dBroken && dPrune;
+						diagWhy = " cls=" + dCls + " isdpi=" + dIsDpi + " hope=" + dHope + " ord=" + dOrd + "/" + dOrdReset + " reorder=" + dReorder + " ex=" + dEx + " desc=" + dDesc + " valid=" + dValid + " note=" + dNote + " persist=" + dPersist + " ttl=" + dTtl + " old=" + dOld + " broken=" + dBroken + " prune=" + dPrune + " count=" + DpiDiag.Count;
+					}
+					// 2.31.10: локальные порты релея — счётчик ссылок; после снятия порт свободен
+					bool smPorts = false;
+					try
+					{
+						int spPort = 65531;
+						RelayMarkLocalPort(spPort);
+						RelayMarkLocalPort(spPort);
+						bool spOn1 = IsRelayLocalPort(spPort);
+						RelayUnmarkLocalPort(spPort);
+						bool spOn2 = IsRelayLocalPort(spPort);
+						RelayUnmarkLocalPort(spPort);
+						bool spOff = !IsRelayLocalPort(spPort);
+						// helper, которым ретрай и finally снимают порт: обнуляет переменную, повторно не снимает
+						int spVar = spPort;
+						RelayMarkLocalPort(spVar);
+						RelayDropLocalPort(ref spVar);
+						bool spDropped = spVar == -1 && !IsRelayLocalPort(spPort);
+						RelayDropLocalPort(ref spVar);
+						smPorts = spOn1 && spOn2 && spOff && spDropped;
+					}
+					catch
+					{
+					}
+					// 2.31.11: гонка IP в релее на локальных слушателях: молчащий, мёртвый, медленный и быстрый
+					// кандидаты; побеждает первый ответивший, проигравшие закрываются, соединения не текут.
+					bool smRace = false;
+					string smRaceWhy = "";
+					try
+					{
+						bool raceOnBefore = RelayOn;
+						int racePortBefore = RelayPortForTest;
+						TcpListener raceFast = null;
+						TcpListener raceSlow = null;
+						TcpListener raceSilent = null;
+						TcpListener raceSilent2 = null; 						TcpListener raceLate2 = null;
+						try
+						{
+							RelayOn = true;
+							// один свободный порт на всех слушателей: кандидаты различаются адресами 127.0.0.x
+							TcpListener probe = new TcpListener(IPAddress.Any, 0);
+							probe.Start();
+							int racePort = ((IPEndPoint)probe.LocalEndpoint).Port;
+							probe.Stop();
+							RelayPortForTest = racePort;
+							raceFast = new TcpListener(IPAddress.Parse("127.0.0.1"), racePort);
+							raceSlow = new TcpListener(IPAddress.Parse("127.0.0.2"), racePort);
+							raceSilent = new TcpListener(IPAddress.Parse("127.0.0.3"), racePort);
+							raceFast.Start();
+							raceSlow.Start();
+							raceSilent.Start();
+							raceSilent2 = new TcpListener(IPAddress.Parse("127.0.0.5"), racePort); 							raceLate2 = new TcpListener(IPAddress.Parse("127.0.0.6"), racePort); 							raceSilent2.Start(); 							raceLate2.Start(); 							TcpListener raceSilent2L = raceSilent2; 							TcpListener raceLate2L = raceLate2;
+							TcpListener raceFastL = raceFast;
+							TcpListener raceSlowL = raceSlow;
+							TcpListener raceSilentL = raceSilent;
+							Thread raceT1 = new Thread(new ThreadStart(delegate
+							{
+								try
+								{
+									TcpClient c = raceFastL.AcceptTcpClient();
+									NetworkStream s = c.GetStream();
+									byte[] rb = new byte[4096];
+									s.Read(rb, 0, rb.Length);
+									s.Write(new byte[] { 79, 75 }, 0, 2);
+									Thread.Sleep(1500);
+									c.Close();
+								}
+								catch
+								{
+								}
+							}));
+							raceT1.IsBackground = true;
+							raceT1.Start();
+							Thread raceT2 = new Thread(new ThreadStart(delegate
+							{
+								try
+								{
+									TcpClient c = raceSlowL.AcceptTcpClient();
+									NetworkStream s = c.GetStream();
+									byte[] rb = new byte[4096];
+									s.Read(rb, 0, rb.Length);
+									Thread.Sleep(400);
+									s.Write(new byte[] { 83, 76 }, 0, 2);
+									Thread.Sleep(1500);
+									c.Close();
+								}
+								catch
+								{
+								}
+							}));
+							raceT2.IsBackground = true;
+							raceT2.Start();
+							Thread raceT3 = new Thread(new ThreadStart(delegate
+							{
+								// Два подключения: первое — проигравший в гонке (его закроют), второе — keepWaiting:
+								// ответ приходит позже таймаута, и соединение должно его дождаться.
+								for (int raceN = 0; raceN < 2; raceN++)
+								{
+									try
+									{
+										TcpClient c = raceSilentL.AcceptTcpClient();
+										NetworkStream s = c.GetStream();
+										byte[] rb = new byte[4096];
+										s.Read(rb, 0, rb.Length);
+										Thread.Sleep(1200);
+										try
+										{
+											s.Write(new byte[] { 76, 65, 84, 69 }, 0, 4);
+										}
+										catch
+										{
+										}
+										Thread.Sleep(300);
+										try
+										{
+											c.Close();
+										}
+										catch
+										{
+										}
+									}
+									catch
+									{
+									}
+								}
+							}));
+							raceT3.IsBackground = true;
+							raceT3.Start();
+							Thread raceT4 = new Thread(new ThreadStart(delegate 							{ 								try 								{ 									TcpClient c = raceSilent2L.AcceptTcpClient(); 									NetworkStream s = c.GetStream(); 									byte[] rb = new byte[4096]; 									s.Read(rb, 0, rb.Length); 									Thread.Sleep(1200); 									try { s.Write(new byte[] { 76, 65, 84, 69 }, 0, 4); } catch { } 									Thread.Sleep(300); 									try { c.Close(); } catch { } 								} 								catch 								{ 								} 							})); 							raceT4.IsBackground = true; 							raceT4.Start(); 							Thread raceT5 = new Thread(new ThreadStart(delegate 							{ 								try 								{ 									TcpClient c = raceLate2L.AcceptTcpClient(); 									NetworkStream s = c.GetStream(); 									byte[] rb = new byte[4096]; 									s.Read(rb, 0, rb.Length); 									Thread.Sleep(300); 									try { s.Write(new byte[] { 83, 76 }, 0, 2); } catch { } 									Thread.Sleep(300); 									try { c.Close(); } catch { } 								} 								catch 								{ 								} 							})); 							raceT5.IsBackground = true; 							raceT5.Start();
+							byte[] raceHello = new byte[] { 22, 3, 1, 0, 5, 1, 2, 3, 4, 5 };
+							List<IPAddress> raceRound = new List<IPAddress>();
+							raceRound.Add(IPAddress.Parse("127.0.0.3"));
+							raceRound.Add(IPAddress.Parse("127.0.0.4"));
+							raceRound.Add(IPAddress.Parse("127.0.0.2"));
+							raceRound.Add(IPAddress.Parse("127.0.0.1"));
+				RelayRaceAttempt raceWin = RelayRaceRound(raceRound, raceHello, raceHello.Length, 800, DateTime.UtcNow.AddSeconds(6), false, false);
+							bool racePick = raceWin != null && raceWin.FirstN == 2 && raceWin.FirstBuf != null && raceWin.FirstBuf[0] == 79 && raceWin.FirstBuf[1] == 75 && raceWin.Ip.Equals(IPAddress.Parse("127.0.0.1")) && !raceWin.KeepWaiting;
+							RelayRaceClose(raceWin);
+							List<IPAddress> raceWait = new List<IPAddress>();
+							raceWait.Add(IPAddress.Parse("127.0.0.3"));
+				RelayRaceAttempt raceWaitWin = RelayRaceRound(raceWait, raceHello, raceHello.Length, 200, DateTime.UtcNow.AddSeconds(6), true, false);
+							bool raceKeep = raceWaitWin != null && raceWaitWin.FirstN == 0 && raceWaitWin.KeepWaiting && raceWaitWin.Stream != null && raceWaitWin.Tcp != null;
+							bool raceLate = false;
+							if (raceKeep)
+							{
+								try
+								{
+									// Сервер молчал дольше таймаута (200 мс) и ответил позже — keepWaiting-соединение должно это принять.
+									raceWaitWin.Stream.ReadTimeout = 4000;
+									byte[] lateBuf = new byte[16];
+									int lateN = raceWaitWin.Stream.Read(lateBuf, 0, lateBuf.Length);
+									raceLate = lateN == 4 && lateBuf[0] == 76 && lateBuf[1] == 65 && lateBuf[2] == 84 && lateBuf[3] == 69;
+								}
+								catch
+								{
+									raceLate = false;
+								}
+							}
+							RelayRaceClose(raceWaitWin);
+							List<IPAddress> raceDead = new List<IPAddress>();
+							raceDead.Add(IPAddress.Parse("127.0.0.4"));
+				RelayRaceAttempt raceDeadWin = RelayRaceRound(raceDead, raceHello, raceHello.Length, 200, DateTime.UtcNow.AddSeconds(4), false, false);
+							bool raceDeadOk = raceDeadWin == null;
+							List<IPAddress> raceFall = new List<IPAddress>(); 							raceFall.Add(IPAddress.Parse("127.0.0.5")); 							raceFall.Add(IPAddress.Parse("127.0.0.6")); 							RelayRaceAttempt raceFallWin = RelayRaceRound(raceFall, raceHello, raceHello.Length, 200, DateTime.UtcNow.AddSeconds(4), true, false); 							bool raceFallOk = raceFallWin != null && !raceFallWin.KeepWaiting && raceFallWin.FirstN == 2 && raceFallWin.FirstBuf != null 								&& raceFallWin.FirstBuf[0] == 83 && raceFallWin.FirstBuf[1] == 76 && raceFallWin.Ip.Equals(IPAddress.Parse("127.0.0.6")); 							RelayRaceClose(raceFallWin);
+							bool raceClean = RelayClientsForTest == 0;
+							smRace = racePick && raceKeep && raceLate && raceDeadOk && raceFallOk && raceClean;
+							smRaceWhy = " pick=" + racePick + " keep=" + raceKeep + " late=" + raceLate + " dead=" + raceDeadOk + " fall=" + raceFallOk + " clean=" + raceClean + " clients=" + RelayClientsForTest;
+						}
+						finally
+						{
+							try
+							{
+								if (raceFast != null)
+								{
+									raceFast.Stop();
+								}
+								if (raceSlow != null)
+								{
+									raceSlow.Stop();
+								}
+								if (raceSilent != null) 								{ 									raceSilent.Stop(); 								} 								if (raceSilent2 != null) 								{ 									raceSilent2.Stop(); 								} 								if (raceLate2 != null) 								{ 									raceLate2.Stop(); 								}
+							}
+							catch
+							{
+							}
+							RelayPortForTest = racePortBefore;
+							RelayOn = raceOnBefore;
+						}
+					}
+			catch (Exception exRace)
+			{
+				smRaceWhy = " ex=" + exRace.GetType().Name;
+			}
+			// 2.31.13: локальный релей — DNS-ответ 127.0.0.1, DNS-запрос для своего резолва, разбор ответа, флаг настроек
+			bool smLocal = false;
+			string localWhy = "";
+			{
+				string[] lTargetsOld = _targets;
+				try
+				{
+					_targets = new string[] { "youtube.com" };
+					byte[] lq = new byte[20 + 8 + 12 + 17 + 4];
+					lq[0] = 0x45;
+					lq[9] = 17;
+					lq[12] = 10; lq[13] = 0; lq[14] = 0; lq[15] = 5;
+					lq[16] = 10; lq[17] = 0; lq[18] = 0; lq[19] = 1;
+					lq[20] = 0xC0; lq[21] = 0x01; lq[22] = 0; lq[23] = 53;
+					lq[28] = 0xAB; lq[29] = 0xCD; lq[30] = 1; lq[33] = 1;
+					byte[] lLabels = new byte[] { 3, (byte)'w', (byte)'w', (byte)'w', 7, (byte)'y', (byte)'o', (byte)'u', (byte)'t', (byte)'u', (byte)'b', (byte)'e', 3, (byte)'c', (byte)'o', (byte)'m', 0 };
+					Buffer.BlockCopy(lLabels, 0, lq, 40, lLabels.Length);
+					int lp = 40 + lLabels.Length;
+					lq[lp + 1] = 1;
+					lq[lp + 3] = 1;
+					int lqLen = lp + 4;
+					int lPktLen;
+					string lHost;
+					byte[] lPkt = TricksterEngine.BuildLocalRelayDnsPacket(lq, lqLen, out lPktLen, out lHost);
+					int lRespLen = lPktLen - 28;
+					bool lA = lPkt != null && lHost == "www.youtube.com" && lPktLen == 20 + 8 + 12 + (lLabels.Length + 4) + 16
+						&& lPkt[9] == 17
+						&& lPkt[12] == 10 && lPkt[13] == 0 && lPkt[14] == 0 && lPkt[15] == 1
+						&& lPkt[16] == 10 && lPkt[17] == 0 && lPkt[18] == 0 && lPkt[19] == 5
+						&& lPkt[20] == 0 && lPkt[21] == 53 && lPkt[22] == 0xC0 && lPkt[23] == 0x01
+						&& lPkt[24] == (byte)((8 + lRespLen) >> 8) && lPkt[25] == (byte)((8 + lRespLen) & 0xFF)
+						&& lPkt[28] == 0xAB && lPkt[29] == 0xCD
+						&& lPkt[lPktLen - 4] == 127 && lPkt[lPktLen - 3] == 0 && lPkt[lPktLen - 2] == 0 && lPkt[lPktLen - 1] == 1;
+					// DNS-запрос для резолва самого релея: id, флаги, один вопрос A
+					byte[] lQuery = TricksterEngine.BuildDnsQuery("rr1.googlevideo.com", 0xBEEF);
+					bool lB = lQuery != null && lQuery.Length == 12 + 21 + 4
+						&& lQuery[0] == 0xBE && lQuery[1] == 0xEF && lQuery[2] == 1 && lQuery[5] == 1 && lQuery[7] == 0
+						&& lQuery[12] == 3 && lQuery[16] == 11 && lQuery[17] == (byte)'g'
+						&& lQuery[lQuery.Length - 4] == 0 && lQuery[lQuery.Length - 3] == 1 && lQuery[lQuery.Length - 2] == 0 && lQuery[lQuery.Length - 1] == 1
+						&& TricksterEngine.BuildDnsQuery("", 1) == null && TricksterEngine.BuildDnsQuery("a..b", 1) == null;
+					// разбор ответа: CNAME + два A + AAAA (игнорируется)
+					List<byte> lResp = new List<byte>();
+					lResp.AddRange(new byte[] { 0x12, 0x34, 0x81, 0x80, 0, 1, 0, 4, 0, 0, 0, 0 });
+					lResp.AddRange(lLabels);
+					lResp.AddRange(new byte[] { 0, 1, 0, 1 });
+					lResp.AddRange(new byte[] { 0xC0, 0x0C, 0, 5, 0, 1, 0, 0, 0, 30, 0, 2, 0xC0, 0x0C });
+					lResp.AddRange(new byte[] { 0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 142, 250, 1, 1 });
+					lResp.AddRange(new byte[] { 0xC0, 0x0C, 0, 1, 0, 1, 0, 0, 0, 30, 0, 4, 142, 250, 1, 2 });
+					lResp.AddRange(new byte[] { 0xC0, 0x0C, 0, 28, 0, 1, 0, 0, 0, 30, 0, 16, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1 });
+					byte[] lRespArr = lResp.ToArray();
+					List<IPAddress> lAddrs = new List<IPAddress>();
+					TricksterEngine.ParseDnsAnswers(lRespArr, lRespArr.Length, lAddrs);
+					bool lC = lAddrs.Count == 2
+						&& lAddrs[0].Equals(IPAddress.Parse("142.250.1.1"))
+						&& lAddrs[1].Equals(IPAddress.Parse("142.250.1.2"));
+					List<IPAddress> lShort = new List<IPAddress>();
+					TricksterEngine.ParseDnsAnswers(lRespArr, 14, lShort);
+					List<IPAddress> lBad = new List<IPAddress>();
+					TricksterEngine.ParseDnsAnswers(new byte[] { 1, 2, 3 }, 3, lBad);
+					lC = lC && lShort.Count == 0 && lBad.Count == 0;
+					bool lSet = false;
+					if (!Running)
+					{
+						TricksterEngine.SetLocalRelay(true);
+						lSet = TricksterEngine.LocalRelayEnabled && !TricksterEngine.LocalRelayActive;
+						TricksterEngine.SetLocalRelay(false);
+						lSet = lSet && !TricksterEngine.LocalRelayEnabled && !TricksterEngine.LocalRelayActive;
+					}
+					else
+					{
+						lSet = true;
+					}
+					// 2.31.13: loopback/0.0.0.0 отбрасываются резолвером релея (защита от самоподключения)
+					bool lIp = !TricksterEngine.RelayUsableIp(IPAddress.Loopback)
+						&& !TricksterEngine.RelayUsableIp(IPAddress.Any)
+						&& !TricksterEngine.RelayUsableIp(IPAddress.IPv6Loopback)
+						&& !TricksterEngine.RelayUsableIp(null)
+						&& TricksterEngine.RelayUsableIp(IPAddress.Parse("142.250.1.1"));
+					// 2.31.13: входящий DNS-ответ несёт IfIdx/SubIfIdx исходного запроса (без них инъекция WinDivert не доходит до стека)
+					byte[] lQAddr = new byte[80];
+					lQAddr[8] = 0;
+					lQAddr[10] = 0x02;
+					lQAddr[16] = 0x11; lQAddr[17] = 0x22; lQAddr[18] = 0x33; lQAddr[19] = 0x44;
+					lQAddr[20] = 0x05;
+					byte[] lRAddr = TricksterEngine.LocalRelayDnsResponseAddr(lQAddr);
+					bool lAddr = lRAddr != null && lRAddr.Length == 80
+						&& lRAddr[8] == 0 && lRAddr[10] == (0x20 | 0x80)
+						&& lRAddr[16] == 0x11 && lRAddr[17] == 0x22 && lRAddr[18] == 0x33 && lRAddr[19] == 0x44
+						&& lRAddr[20] == 0x05
+						&& lQAddr[10] == 0x02;
+					// 2.31.14: IP-литерал резолвится и при включённом локальном релее (иначе пустой массив)
+					IPAddress[] lLit4 = TricksterEngine.ResolveHostDirect("1.1.1.1", 300);
+					IPAddress[] lLit6 = TricksterEngine.ResolveHostDirect("2606:4700:4700::1111", 300);
+					bool lLit = lLit4 != null && lLit4.Length == 1 && lLit4[0].Equals(IPAddress.Parse("1.1.1.1"))
+						&& lLit6 != null && lLit6.Length == 1 && lLit6[0].Equals(IPAddress.Parse("2606:4700:4700::1111"));
+					// 2.31.13: снимок живых соединений и параллельные Add/Remove локального релея — под одним замком
+					bool lLive = false;
+					{
+						RelayConn lConn = new RelayConn();
+						lConn.Host = "live.example";
+						lConn.Ip = "142.250.1.1";
+						Exception lLiveErr = null;
+						Thread lT = new Thread(new ThreadStart(delegate
+						{
+							try
+							{
+								for (int li = 0; li < 300; li++)
+								{
+									TricksterEngine.RelayLiveAdd(lConn);
+									TricksterEngine.RelayLiveRemove(lConn);
+								}
+							}
+							catch (Exception exLive)
+							{
+								lLiveErr = exLive;
+							}
+						}));
+						lT.Start();
+						try
+						{
+							for (int li = 0; li < 300; li++)
+							{
+								TricksterEngine.HotspotRelayLive();
+							}
+						}
+						catch (Exception exLive2)
+						{
+							lLiveErr = exLive2;
+						}
+						lT.Join(5000);
+						bool lClean;
+						lock (TricksterEngine.RelayLiveLock)
+						{
+							lClean = !TricksterEngine.RelayLive.Contains(lConn);
+						}
+						lLive = lLiveErr == null && lClean;
+					}
+					// 2.31.13: метка порта резолвера снимается до закрытия сокета (порт можно занять сразу)
+					bool lPort = false;
+					UdpClient lUdp = new UdpClient(AddressFamily.InterNetwork);
+					lUdp.Client.Bind(new IPEndPoint(IPAddress.Loopback, 0));
+					int lPortNum = ((IPEndPoint)lUdp.Client.LocalEndPoint).Port;
+					lock (TricksterEngine.LocalRelayResolveLock)
+					{
+						TricksterEngine.LocalRelayResolvePorts[lPortNum] = true;
+					}
+					// Порядок: в момент между снятием метки и закрытием сокета порт ещё занят старым сокетом.
+					bool lMarkGoneAtHook = false;
+					bool lStillOpenAtHook = false;
+					TricksterEngine.LocalRelayResolveBeforeCloseForTest = delegate
+					{
+						lock (TricksterEngine.LocalRelayResolveLock)
+						{
+							lMarkGoneAtHook = !TricksterEngine.LocalRelayResolvePorts.ContainsKey(lPortNum);
+						}
+						UdpClient lProbe = null;
+						try
+						{
+							lProbe = new UdpClient(AddressFamily.InterNetwork);
+							lProbe.Client.Bind(new IPEndPoint(IPAddress.Loopback, lPortNum));
+						}
+						catch
+						{
+							lStillOpenAtHook = true;
+						}
+						finally
+						{
+							if (lProbe != null)
+							{
+								try
+								{
+									lProbe.Close();
+								}
+								catch
+								{
+								}
+							}
+						}
+					};
+					try
+					{
+						TricksterEngine.LocalRelayResolveDone(lUdp, lPortNum);
+					}
+					finally
+					{
+						TricksterEngine.LocalRelayResolveBeforeCloseForTest = null;
+					}
+					bool lMarkGone;
+					lock (TricksterEngine.LocalRelayResolveLock)
+					{
+						lMarkGone = !TricksterEngine.LocalRelayResolvePorts.ContainsKey(lPortNum);
+					}
+					bool lClosed = false;
+					UdpClient lAgain = null;
+					try
+					{
+						lAgain = new UdpClient(AddressFamily.InterNetwork);
+						lAgain.Client.Bind(new IPEndPoint(IPAddress.Loopback, lPortNum));
+						lClosed = true;
+					}
+					catch
+					{
+					}
+					finally
+					{
+						if (lAgain != null)
+						{
+							try
+							{
+								lAgain.Close();
+							}
+							catch
+							{
+							}
+						}
+					}
+					lPort = lMarkGone && lMarkGoneAtHook && lStillOpenAtHook && lClosed;
+					// 2.31.15: TCP-редирект локального релея — исходящий SYN на 443 переписывается на 127.0.0.1
+					// (и src, и dst — рецепт WinDivert issue #82), ответ слушателя возвращает исходный IP и
+					// локальный адрес приложения; свои сокеты и ответы не заворачиваются
+					bool lRedir = false;
+					{
+						uint lOrig = TricksterEngine.LocalRelayIpToUint(IPAddress.Parse("142.250.1.1"));
+						uint lLocal = TricksterEngine.LocalRelayIpToUint(IPAddress.Parse("192.168.0.50"));
+						long lNow = DateTime.UtcNow.Ticks;
+						byte[] lSyn = new byte[40];
+						lSyn[0] = 0x45; lSyn[3] = 40; lSyn[9] = 6;
+						lSyn[12] = 192; lSyn[13] = 168; lSyn[14] = 0; lSyn[15] = 50;
+						lSyn[16] = 142; lSyn[17] = 250; lSyn[18] = 1; lSyn[19] = 1;
+						lSyn[20] = (byte)(50000 >> 8); lSyn[21] = (byte)(50000 & 0xFF);
+						lSyn[22] = 0x01; lSyn[23] = 0xBB;
+						lSyn[33] = 0x02;
+						byte[] lSynCopy = (byte[])lSyn.Clone();
+						// свой сокет не заворачивается; чужой SYN на 443 — заворачивается, но исходный Loop не шлёт
+						TricksterEngine.LocalRelayRedirectOn = true;
+						TricksterEngine.LocalRelayOwnPortForTest = delegate(int port) { return port == 50000; };
+						bool lOwnPort = !TricksterEngine.LocalRelayShouldDrop(lSynCopy);
+						TricksterEngine.LocalRelayOwnPortForTest = null;
+						bool lDrop = TricksterEngine.LocalRelayShouldDrop(lSynCopy)
+							&& lSynCopy[16] == 142 && lSynCopy[17] == 250 && lSynCopy[18] == 1 && lSynCopy[19] == 1;
+						bool lOut = TricksterEngine.LocalRelayRedirOutbound(lSyn, 40, lNow)
+							&& lSyn[12] == 127 && lSyn[13] == 0 && lSyn[14] == 0 && lSyn[15] == 1
+							&& lSyn[16] == 127 && lSyn[17] == 0 && lSyn[18] == 0 && lSyn[19] == 1
+							&& lSyn[10] == 0 && lSyn[11] == 0 && lSyn[36] == 0 && lSyn[37] == 0;
+						long lTok;
+						uint lOrigGot;
+						long lKey = TricksterEngine.LocalRelayTakeRedir(50000, out lTok, out lOrigGot);
+						long lTokDummy; uint lOrigDummy;
+						bool lMap = lKey != 0L && lTok != 0L && lOrigGot == lOrig
+							&& TricksterEngine.LocalRelayRedirOrigByKey(lKey) == lOrig
+							&& TricksterEngine.LocalRelayTakeRedir(50000, out lTokDummy, out lOrigDummy) == 0L
+							&& TricksterEngine.LocalRelayTakeRedir(50001, out lTokDummy, out lOrigDummy) == 0L
+							&& TricksterEngine.LocalRelayPeerAllowed(new IPEndPoint(IPAddress.Parse("192.168.0.50"), 50000))
+							&& !TricksterEngine.LocalRelayPeerAllowed(new IPEndPoint(IPAddress.Parse("192.168.0.50"), 50001))
+							&& TricksterEngine.LocalRelayPeerAllowed(new IPEndPoint(IPAddress.Loopback, 50001));
+						byte[] lRep = new byte[40];
+						lRep[0] = 0x45; lRep[3] = 40; lRep[9] = 6;
+						lRep[12] = 127; lRep[13] = 0; lRep[14] = 0; lRep[15] = 1;
+						lRep[16] = 127; lRep[17] = 0; lRep[18] = 0; lRep[19] = 1;
+						lRep[20] = 0x01; lRep[21] = 0xBB;
+						lRep[22] = (byte)(50000 >> 8); lRep[23] = (byte)(50000 & 0xFF);
+						lRep[33] = 0x18;
+						byte[] lRepCopy = (byte[])lRep.Clone();
+						bool lRepOk = TricksterEngine.LocalRelayRedirReply(lRep, 40, lNow)
+							&& lRep[12] == 142 && lRep[13] == 250 && lRep[14] == 1 && lRep[15] == 1
+							&& lRep[16] == 192 && lRep[17] == 168 && lRep[18] == 0 && lRep[19] == 50
+							&& lRep[10] == 0 && lRep[11] == 0 && lRep[36] == 0 && lRep[37] == 0;
+						// не-SYN того же потока тоже заворачивается, не-443 и hotspot-назначение — нет
+						byte[] lData = (byte[])lSynCopy.Clone();
+						lData[33] = 0x18;
+						bool lDataOk = TricksterEngine.LocalRelayShouldDrop(lData)
+							&& TricksterEngine.LocalRelayRedirOutbound(lData, 40, lNow)
+							&& lData[12] == 127 && lData[13] == 0 && lData[14] == 0 && lData[15] == 1
+							&& lData[16] == 127 && lData[17] == 0 && lData[18] == 0 && lData[19] == 1;
+						byte[] lPort80 = (byte[])lSynCopy.Clone();
+						lPort80[23] = 80;
+						byte[] lHot = (byte[])lSynCopy.Clone();
+						lHot[12] = 192; lHot[13] = 168; lHot[14] = 137; lHot[15] = 243;
+						bool lSkip = !TricksterEngine.LocalRelayShouldDrop(lPort80)
+							&& !TricksterEngine.LocalRelayRedirOutbound(lPort80, 40, lNow)
+							&& !TricksterEngine.LocalRelayShouldDrop(lHot)
+							&& !TricksterEngine.LocalRelayRedirOutbound(lHot, 40, lNow);
+						// 2.31.14: цель при включённом релее покрыта, не-цель — нет; DirectHttpsGet отвергает не-https
+						bool lCover = !TricksterEngine.LocalRelayCoversHost("www.youtube.com");
+						TricksterEngine.LocalRelayOn = true;
+						bool lCover2 = TricksterEngine.LocalRelayCoversHost("www.youtube.com")
+							&& !TricksterEngine.LocalRelayCoversHost("example.org");
+						TricksterEngine.LocalRelayOn = false;
+						int lSt; double lMs; string lErr;
+						bool lHttpBad = !TricksterEngine.DirectHttpsGet("http://www.youtube.com/", 300, false, false, out lSt, out lMs, out lErr)
+							&& lErr == "не https"
+							&& !TricksterEngine.DirectHttpsGet("not a url", 300, false, false, out lSt, out lMs, out lErr);
+						bool lReuse = TricksterEngine.DirectResponseReusable("HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n")
+							&& !TricksterEngine.DirectResponseReusable("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n")
+							&& !TricksterEngine.DirectResponseReusable(null);
+						// 2.31.14: запись не истекает, пока по ней идёт трафик (10 мин > старых 120 с);
+						// лимит 2048 соблюдается при активных записях (вытесняется самая старая);
+						// аварийный выход потока редиректа снимает заворот и забывает хендл
+						long lLater = lNow + TimeSpan.TicksPerMinute * 10;
+						byte[] lDataLater = (byte[])lSynCopy.Clone();
+						lDataLater[33] = 0x18;
+						bool lOldAlive = TricksterEngine.LocalRelayShouldDrop(lDataLater)
+							&& TricksterEngine.LocalRelayRedirOutbound(lDataLater, 40, lLater)
+							&& lDataLater[12] == 127 && lDataLater[13] == 0 && lDataLater[14] == 0 && lDataLater[15] == 1
+							&& lDataLater[16] == 127 && lDataLater[17] == 0 && lDataLater[18] == 0 && lDataLater[19] == 1;
+						byte[] lRepLater = (byte[])lRepCopy.Clone();
+						bool lRepLaterOk = TricksterEngine.LocalRelayRedirReply(lRepLater, 40, lLater + TimeSpan.TicksPerMinute * 10)
+							&& lRepLater[12] == 142 && lRepLater[13] == 250 && lRepLater[14] == 1 && lRepLater[15] == 1
+							&& lRepLater[16] == 192 && lRepLater[17] == 168 && lRepLater[18] == 0 && lRepLater[19] == 50;
+						// 2.31.15: после конца обработки индекс порта снимается — повторный accept тот же порт не получит
+						TricksterEngine.LocalRelayReleaseRedir(lKey, lTok);
+						bool lRelOk = TricksterEngine.LocalRelayTakeRedir(50000, out lTokDummy, out lOrigDummy) == 0L;
+						// 2.31.15: поколения записей и конфликт портов (находки ревью staging182)
+						long lGenNow = lLater + TimeSpan.TicksPerMinute * 2;
+						byte[] lSyn2 = (byte[])lSynCopy.Clone();
+						lSyn2[16] = 142; lSyn2[17] = 250; lSyn2[18] = 2; lSyn2[19] = 2;
+						bool lGenSyn = TricksterEngine.LocalRelayRedirOutbound(lSyn2, 40, lGenNow)
+							&& lSyn2[12] == 127 && lSyn2[13] == 0 && lSyn2[14] == 0 && lSyn2[15] == 1
+							&& lSyn2[16] == 127 && lSyn2[17] == 0 && lSyn2[18] == 0 && lSyn2[19] == 1;
+						long lTok2; uint lOrig2;
+						long lKey2 = TricksterEngine.LocalRelayTakeRedir(50000, out lTok2, out lOrig2);
+						bool lGenNew = lKey2 == lKey && lTok2 != lTok && lOrig2 == 0x8EFA0202u;
+						// старый finally (токен прошлого поколения) не снимает индекс нового соединения
+						TricksterEngine.LocalRelayReleaseRedir(lKey, lTok);
+						byte[] lRep2 = (byte[])lRepCopy.Clone();
+						bool lGenKeep = TricksterEngine.LocalRelayRedirReply(lRep2, 40, lGenNow)
+							&& lRep2[12] == 142 && lRep2[13] == 250 && lRep2[14] == 2 && lRep2[15] == 2;
+						TricksterEngine.LocalRelayReleaseRedir(lKey, lTok2);
+						bool lGenGone = TricksterEngine.LocalRelayTakeRedir(50000, out lTokDummy, out lOrigDummy) == 0L;
+						// один порт на двух локальных адресах: второй SYN не заворачивается, пока жив первый
+						byte[] lSynA = (byte[])lSynCopy.Clone();
+						lSynA[12] = 192; lSynA[13] = 168; lSynA[14] = 0; lSynA[15] = 51;
+						lSynA[16] = 142; lSynA[17] = 250; lSynA[18] = 3; lSynA[19] = 3;
+						lSynA[20] = (byte)(50010 >> 8); lSynA[21] = (byte)(50010 & 0xFF);
+						long lTokA = 0L; uint lOrigA = 0u;
+						bool lDupA = TricksterEngine.LocalRelayRedirOutbound(lSynA, 40, lGenNow);
+						if (lDupA) lDupA = TricksterEngine.LocalRelayTakeRedir(50010, out lTokA, out lOrigA) != 0L && lOrigA == 0x8EFA0303u;
+						byte[] lSynB = (byte[])lSynCopy.Clone();
+						lSynB[16] = 142; lSynB[17] = 250; lSynB[18] = 4; lSynB[19] = 4;
+						lSynB[20] = (byte)(50010 >> 8); lSynB[21] = (byte)(50010 & 0xFF);
+						bool lDupB = !TricksterEngine.LocalRelayRedirOutbound(lSynB, 40, lGenNow)
+							&& lSynB[12] == 192 && lSynB[13] == 168 && lSynB[14] == 0 && lSynB[15] == 50
+							&& lSynB[16] == 142 && lSynB[17] == 250 && lSynB[18] == 4 && lSynB[19] == 4;
+						byte[] lRepA = (byte[])lRepCopy.Clone();
+						lRepA[22] = (byte)(50010 >> 8); lRepA[23] = (byte)(50010 & 0xFF);
+						bool lDupRep = TricksterEngine.LocalRelayRedirReply(lRepA, 40, lGenNow)
+							&& lRepA[12] == 142 && lRepA[13] == 250 && lRepA[14] == 3 && lRepA[15] == 3
+							&& lRepA[16] == 192 && lRepA[17] == 168 && lRepA[18] == 0 && lRepA[19] == 51;
+						long lKeyA = ((long)TricksterEngine.LocalRelayIpToUint(IPAddress.Parse("192.168.0.51")) << 16) | 50010L;
+						TricksterEngine.LocalRelayReleaseRedir(lKeyA, lTokA);
+						bool lDupFree = TricksterEngine.LocalRelayRedirOutbound(lSynB, 40, lGenNow)
+							&& lSynB[16] == 127 && lSynB[17] == 0 && lSynB[18] == 0 && lSynB[19] == 1;
+						long lTokB; uint lOrigB;
+						long lKeyB = TricksterEngine.LocalRelayTakeRedir(50010, out lTokB, out lOrigB);
+						bool lDupOk = lDupA && lDupB && lDupRep && lDupFree && lKeyB != 0L && lOrigB == 0x8EFA0404u;
+						TricksterEngine.LocalRelayReleaseRedir(lKeyB, lTokB);
+						// 2.31.16: интерфейс исходного SYN сохраняется в записи и возвращается для inbound-инъекции ответа;
+						// LAN/служебные адреса назначения не заворачиваются и не вырезаются из основного Loop.
+						byte[] lNicAddr = new byte[80];
+						lNicAddr[10] = 0x02; lNicAddr[16] = 11; lNicAddr[20] = 3;
+						byte[] lSynIf = (byte[])lSynCopy.Clone();
+						lSynIf[20] = (byte)(50030 >> 8); lSynIf[21] = (byte)(50030 & 0xFF);
+						bool lIfOut = TricksterEngine.LocalRelayRedirOutbound(lSynIf, 40, lGenNow, lNicAddr);
+						long lTokIf; uint lOrigIf;
+						long lKeyIf = TricksterEngine.LocalRelayTakeRedir(50030, out lTokIf, out lOrigIf);
+						byte[] lRepIf = (byte[])lRepCopy.Clone();
+						lRepIf[22] = (byte)(50030 >> 8); lRepIf[23] = (byte)(50030 & 0xFF);
+						uint lGotIf, lGotSub;
+						bool lIfRep = lKeyIf != 0L && TricksterEngine.LocalRelayRedirReply(lRepIf, 40, lGenNow, out lGotIf, out lGotSub)
+							&& lGotIf == 11u && lGotSub == 3u;
+						TricksterEngine.LocalRelayReleaseRedir(lKeyIf, lTokIf);
+						byte[] lLan = (byte[])lSynCopy.Clone();
+						lLan[16] = 192; lLan[17] = 168; lLan[18] = 0; lLan[19] = 1;
+						byte[] lPriv = (byte[])lSynCopy.Clone();
+						lPriv[16] = 10; lPriv[17] = 1; lPriv[18] = 2; lPriv[19] = 3;
+						bool lPrivSkip = !TricksterEngine.LocalRelayShouldDrop(lLan) && !TricksterEngine.LocalRelayRedirOutbound(lLan, 40, lGenNow)
+							&& !TricksterEngine.LocalRelayShouldDrop(lPriv) && !TricksterEngine.LocalRelayRedirOutbound(lPriv, 40, lGenNow);
+						// 2.31.17: повтор SYN с другим интерфейсом обновляет IfIdx/SubIfIdx записи (NIT DeepSeek)
+						byte[] lNic2 = new byte[80];
+						lNic2[10] = 0x02; lNic2[16] = 12; lNic2[20] = 4;
+						byte[] lSynIfR = (byte[])lSynCopy.Clone();
+						lSynIfR[20] = (byte)(50031 >> 8); lSynIfR[21] = (byte)(50031 & 0xFF);
+						byte[] lSynIfR2 = (byte[])lSynIfR.Clone();
+						bool lIfUpdOut = TricksterEngine.LocalRelayRedirOutbound(lSynIfR, 40, lGenNow + TimeSpan.TicksPerSecond, lNicAddr)
+							&& TricksterEngine.LocalRelayRedirOutbound(lSynIfR2, 40, lGenNow + TimeSpan.TicksPerSecond * 2, lNic2);
+						byte[] lRepIf2 = (byte[])lRepCopy.Clone();
+						lRepIf2[22] = (byte)(50031 >> 8); lRepIf2[23] = (byte)(50031 & 0xFF);
+						uint lGotIf2, lGotSub2;
+						bool lIfUpd = lIfUpdOut && TricksterEngine.LocalRelayRedirReply(lRepIf2, 40, lGenNow + TimeSpan.TicksPerSecond * 2, out lGotIf2, out lGotSub2)
+							&& lGotIf2 == 12u && lGotSub2 == 4u;
+						// 2.31.17: итоговые байты WINDIVERT_ADDRESS запроса и ответа (NIT DeepSeek)
+						byte[] lAddrReq = new byte[80];
+						TricksterEngine.LocalRelayPrepareRedirAddr(lAddrReq);
+						byte[] lAddrRep = TricksterEngine.LocalRelayBuildReplyAddr(11u, 3u);
+						bool lAddrBytes = lAddrReq[10] == 0x66 && lAddrReq[16] == 1 && lAddrReq[17] == 0 && lAddrReq[18] == 0 && lAddrReq[19] == 0
+							&& lAddrReq[20] == 0 && lAddrReq[21] == 0 && lAddrReq[22] == 0 && lAddrReq[23] == 0
+							&& lAddrRep[8] == 0 && lAddrRep[10] == 0x60 && lAddrRep[16] == 11 && lAddrRep[17] == 0 && lAddrRep[18] == 0 && lAddrRep[19] == 0
+							&& lAddrRep[20] == 3 && lAddrRep[21] == 0 && lAddrRep[22] == 0 && lAddrRep[23] == 0;
+						bool lIfMetaOk = lIfOut && lIfRep && lPrivSkip && lIfUpd && lAddrBytes;
+						// TTL: истёкшая запись не заворачивает трафик и не переписывает ответ даже при малом числе записей
+						long lPast = lNow - TimeSpan.TicksPerMinute * 40;
+						byte[] lTtlSyn = (byte[])lSynCopy.Clone();
+						lTtlSyn[20] = (byte)(50020 >> 8); lTtlSyn[21] = (byte)(50020 & 0xFF);
+						long lTtlKey = ((long)lLocal << 16) | 50020L;
+						bool lTtlCreated = TricksterEngine.LocalRelayRedirOutbound(lTtlSyn, 40, lPast);
+						byte[] lTtlData = (byte[])lSynCopy.Clone();
+						lTtlData[20] = (byte)(50020 >> 8); lTtlData[21] = (byte)(50020 & 0xFF);
+						lTtlData[33] = 0x18;
+						bool lTtlExp = lTtlCreated
+							&& !TricksterEngine.LocalRelayShouldDrop(lTtlData)
+							&& !TricksterEngine.LocalRelayRedirOutbound(lTtlData, 40, DateTime.UtcNow.Ticks)
+							&& TricksterEngine.LocalRelayRedirOrigByKey(lTtlKey) == 0u;
+						byte[] lTtlSyn2 = (byte[])lSynCopy.Clone();
+						lTtlSyn2[20] = (byte)(50021 >> 8); lTtlSyn2[21] = (byte)(50021 & 0xFF);
+						bool lTtlCreated2 = TricksterEngine.LocalRelayRedirOutbound(lTtlSyn2, 40, lPast);
+						byte[] lTtlRep = (byte[])lRepCopy.Clone();
+						lTtlRep[22] = (byte)(50021 >> 8); lTtlRep[23] = (byte)(50021 & 0xFF);
+						bool lTtlRepOk = lTtlCreated2
+							&& !TricksterEngine.LocalRelayRedirReply(lTtlRep, 40, DateTime.UtcNow.Ticks)
+							&& lTtlRep[12] == 127 && lTtlRep[16] == 127;
+						// 2.31.19: активная (Claimed) запись не истекает лениво: ShouldDrop/RedirOutbound/RedirReply при LastTicks старше TTL
+						byte[] lClSyn = (byte[])lSynCopy.Clone();
+						lClSyn[20] = (byte)(50022 >> 8); lClSyn[21] = (byte)(50022 & 0xFF);
+						bool lClCreated = TricksterEngine.LocalRelayRedirOutbound(lClSyn, 40, lNow);
+						long lClTok = 0L; uint lClOrig = 0u;
+						long lClKey = TricksterEngine.LocalRelayTakeRedir(50022, out lClTok, out lClOrig);
+						byte[] lClOld = (byte[])lSynCopy.Clone();
+						lClOld[20] = (byte)(50022 >> 8); lClOld[21] = (byte)(50022 & 0xFF);
+						lClOld[33] = 0x18;
+						// состариваем запись: не-SYN пакет с временем lPast (40 мин назад) обновляет LastTicks на lPast
+						bool lClAged = TricksterEngine.LocalRelayRedirOutbound(lClOld, 40, lPast);
+						byte[] lClData = (byte[])lSynCopy.Clone();
+						lClData[20] = (byte)(50022 >> 8); lClData[21] = (byte)(50022 & 0xFF);
+						lClData[33] = 0x18;
+						bool lClKeep = lClCreated && lClAged && lClKey != 0L && lClOrig == 0x8EFA0101u
+							&& TricksterEngine.LocalRelayShouldDrop(lClData) && TricksterEngine.LocalRelayRedirOutbound(lClData, 40, lNow)
+							&& lClData[12] == 127 && lClData[16] == 127;
+						byte[] lClRep = (byte[])lRepCopy.Clone();
+						lClRep[22] = (byte)(50022 >> 8); lClRep[23] = (byte)(50022 & 0xFF);
+						bool lClRepOk = lClKeep && TricksterEngine.LocalRelayRedirReply(lClRep, 40, lNow)
+							&& lClRep[12] == 142 && lClRep[13] == 250 && lClRep[14] == 1 && lClRep[15] == 1;
+						TricksterEngine.LocalRelayReleaseRedir(lClKey, lClTok);
+						// после Release запись снова неактивна: индекс снят, а запись удаляется по TTL
+						bool lClReleased = TricksterEngine.LocalRelayTakeRedir(50022, out lClTok, out lClOrig) == 0L;
+						byte[] lClAfter = (byte[])lSynCopy.Clone();
+						lClAfter[20] = (byte)(50022 >> 8); lClAfter[21] = (byte)(50022 & 0xFF);
+						lClAfter[33] = 0x18;
+						bool lClAged2 = TricksterEngine.LocalRelayRedirOutbound(lClAfter, 40, lPast);
+						bool lClGone = lClAged2 && !TricksterEngine.LocalRelayShouldDrop(lClAfter) && TricksterEngine.LocalRelayRedirOrigByKey(lClKey) == 0u;
+						bool lGenOk = lGenSyn && lGenNew && lGenKeep && lGenGone && lDupOk && lTtlExp && lTtlRepOk && lClKeep && lClRepOk && lClReleased && lClGone;
+						byte[] lFill = (byte[])lSynCopy.Clone();
+						for (int lf = 0; lf < 2049; lf++)
+						{
+							int lfp = 51000 + lf;
+							lFill[12] = 192; lFill[13] = 168; lFill[14] = 0; lFill[15] = 50;
+							lFill[16] = 142; lFill[17] = 250; lFill[18] = 1; lFill[19] = 1;
+							lFill[20] = (byte)(lfp >> 8); lFill[21] = (byte)(lfp & 0xFF);
+							lFill[33] = 0x02;
+							TricksterEngine.LocalRelayRedirOutbound(lFill, 40, lLater + lf);
+						}
+						byte[] lEvicted = (byte[])lSynCopy.Clone();
+						lEvicted[20] = (byte)(51000 >> 8); lEvicted[21] = (byte)(51000 & 0xFF);
+						lEvicted[33] = 0x18;
+						byte[] lKept = (byte[])lSynCopy.Clone();
+						lKept[20] = (byte)(53048 >> 8); lKept[21] = (byte)(53048 & 0xFF);
+						lKept[33] = 0x18;
+						bool lLimitOk = !TricksterEngine.LocalRelayRedirOutbound(lEvicted, 40, lLater + 5000)
+							&& TricksterEngine.LocalRelayRedirOutbound(lKept, 40, lLater + 5000);
+						TricksterEngine.LocalRelayRedirectOn = true;
+						TricksterEngine.LocalRelayOn = true;
+						TricksterEngine.LocalRelayRedirHandleForTest = new IntPtr(12345);
+						TricksterEngine.LocalRelayRedirInHandleForTest = new IntPtr(12346);
+						TricksterEngine.LocalRelayDnsHandleForTest = new IntPtr(12347);
+						System.Collections.Generic.List<IntPtr> lShut = new System.Collections.Generic.List<IntPtr>();
+						TricksterEngine.LocalRelayShutdownForTest = delegate(IntPtr h) { lShut.Add(h); };
+						try
+						{
+							TricksterEngine.ReleaseLocalRelayRedirHandle(new IntPtr(12345));
+						}
+						finally
+						{
+							TricksterEngine.LocalRelayShutdownForTest = null;
+						}
+						bool lRedirGone = !TricksterEngine.LocalRelayRedirectOn && !TricksterEngine.LocalRelayOn
+							&& TricksterEngine.LocalRelayRedirHandleForTest == IntPtr.Zero
+							&& TricksterEngine.LocalRelayRedirInHandleForTest == new IntPtr(12346)
+							&& TricksterEngine.LocalRelayDnsHandleForTest == new IntPtr(12347)
+							&& lShut.Count == 2 && lShut.Contains(new IntPtr(12346)) && lShut.Contains(new IntPtr(12347));
+						TricksterEngine.LocalRelayRedirInHandleForTest = IntPtr.Zero;
+						TricksterEngine.LocalRelayDnsHandleForTest = IntPtr.Zero;
+						lRedir = lOwnPort && lDrop && lOut && lMap && lRepOk && lDataOk && lSkip && lCover && lCover2 && lHttpBad && lReuse && lOldAlive && lRepLaterOk && lRelOk && lGenOk && lLimitOk && lIfMetaOk && lRedirGone;
+					}
+				smLocal = lA && lB && lC && lSet && lIp && lAddr && lLit && lLive && lPort && lRedir;
+					localWhy = " a=" + lA + " b=" + lB + " c=" + lC + " set=" + lSet + " ip=" + lIp + " addr=" + lAddr + " lit=" + lLit + " live=" + lLive + " port=" + lPort + "(" + lMarkGone + "," + lMarkGoneAtHook + "," + lStillOpenAtHook + "," + lClosed + ") redir=" + lRedir;
+				}
+				catch (Exception exLocal)
+				{
+					localWhy = " ex=" + exLocal.GetType().Name;
+				}
+				finally
+				{
+					_targets = lTargetsOld;
+					TricksterEngine.LocalRelayOwnPortForTest = null;
+					TricksterEngine.LocalRelayRedirHandleForTest = IntPtr.Zero;
+					TricksterEngine.LocalRelayRedirInHandleForTest = IntPtr.Zero;
+					TricksterEngine.LocalRelayDnsHandleForTest = IntPtr.Zero;
+					TricksterEngine.LocalRelayShutdownForTest = null;
+					TricksterEngine.LocalRelayRedirectOn = false;
+					TricksterEngine.LocalRelayOn = false;
+					if (!Running)
+					{
+						TricksterEngine.SetLocalRelay(false);
+					}
+				}
+			}
+			bool smAck = smAckStall && smAckOnce && smAckNo && smAckPart && smAckTtfb && smAckVoice && smAckOff && smAckHandled && smAckFail && smAckStale && smAckTrickOk && smAckUnavail && smAckRetr && smAckPend && smAckPendStale && smAckTtfbNet && smAckData && smAckOld && smAckStaleAck && smAckProbe && smAckClean && smAckHttp && smAckTryHttp;
+			smOk = smFirst && smVolume && smLength && smLength2 && smFin && smFinShort && smSmallCL && smRetrans && smRetransOk && smKeep && smKeepOk && smPartial && smStall && smZeroOne && smZeroDiff && smSameSeqLen && smOneSeg && smNoRetrans && smStallCount && smTls && smTlsStall && smTlsAfter && smOoo && smOverlap && smHdr && smHdr2 && smHdr3 && smHdr4 && smReuse && smPostHs && smWrap && smTlsReuse && smFailover && smDedupe && smMismatch && smMismatchThen && smStaleOk && smStaleThen && smRelease && smVoice && smRelayQuiet && smOff && smOwnSet && smOwnHost && smOwnFailed && smOwn2Set && smForeignHost && smForeign && smOwnStale && smRecentOk && smConfirmOff && smProbe && smProbeEx && smCalib && smChainBefore && smChainCleared && smTcpSeq && smAck && smBurst && smMet && smDiag && smPorts && smRace && smLocal;
+					if (!smOk)
+					{
+				smErr = "first=" + smFirst + " volume=" + smVolume + " length=" + smLength + "/" + smLength2 + " fin=" + smFin + "/" + smFinShort + " smallCL=" + smSmallCL + " retrans=" + smRetrans + "/" + smRetransOk + " keep=" + smKeep + "/" + smKeepOk + " partial=" + smPartial + " stall=" + smStall + " zeroOne=" + smZeroOne + " zeroDiff=" + smZeroDiff + " sameSeqLen=" + smSameSeqLen + " oneSeg=" + smOneSeg + " noRetr=" + smNoRetrans + " stallCount=" + smStallCount + " tls=" + smTls + "/" + smTlsStall + "/" + smTlsAfter + " ooo=" + smOoo + "/" + smOverlap + " hdr=" + smHdr + "/" + smHdr2 + "/" + smHdr3 + "/" + smHdr4 + " reuse=" + smReuse + " postHs=" + smPostHs + " wrap=" + smWrap + " tlsReuse=" + smTlsReuse + " after=" + smAfter + " dedupe=" + smDedupe + " mismatch=" + smMismatch + "/" + smMismatchThen + " stale=" + smStaleOk + "/" + smStaleThen + " release=" + smRelease + " voice=" + smVoice + " off=" + smOff + " own=" + smOwnSet + "/" + smOwnHost + "/" + smOwnFailed + " foreign=" + smOwn2Set + "/" + smForeignHost + "/" + smForeign + " ownStale=" + smOwnStale + " recentOk=" + smRecentOk + " confirmOff=" + smConfirmOff + " probe=" + smProbe + "/" + smProbeEx + " calib=" + smCalib + " chain=" + smChainCleared + "/" + smChainBefore + " seq=" + smTcpSeq + " ack=" + smAckStall + "/" + smAckOnce + "/" + smAckNo + "/" + smAckPart + "/" + smAckTtfb + "/" + smAckVoice + "/" + smAckOff + "/" + smAckHandled + "/" + smAckFail + "/" + smAckStale + "/" + smAckTrickOk + "/" + smAckUnavail + "/" + smAckRetr + "/" + smAckPend + "/" + smAckPendStale + "/" + smAckTtfbNet + "/" + smAckData + "/" + smAckOld + "/" + smAckStaleAck + "/" + smAckProbe + "/" + smAckClean + "/" + smAckHttp + "/" + smAckTryHttp + " burst=" + smBurst + " metrics=" + smMet + metWhy + " diag=" + smDiag + diagWhy + " ports=" + smPorts + " race=" + smRace + smRaceWhy + " local=" + smLocal + localWhy;
+					}
+				}
+				catch (Exception exSm)
+				{
+					smErr = exSm.Message;
+				}
+				finally
+				{
+					lock (Sync)
+					{
+						StreamReset();
+						HandledHosts.Clear();
+						HandledAt.Clear();
+						HandledTrick.Clear();
+					}
+					StreamConfirmOn = true;
+					AckWatchOn = true;
+					AckWatchAvailable = false;
+					SetNetForTest(smNetBefore);
+					ResetWaveForTest();
+					try
+					{
+						if (Directory.Exists(smDir))
+						{
+							foreach (string smFile in Directory.GetFiles(smDir)) File.Delete(smFile);
+						}
+						StrategyState.Load();
+					}
+					catch
+					{
+					}
+					CustomStrategies.DirOverride = smDirBefore;
+					StoreDirOverride = smDirBefore;
+					try
+					{
+						Directory.Delete(smDir, true);
+					}
+					catch
+					{
+					}
+				}
+				if (!smOk)
+				{
+					num++;
+					stringBuilder.AppendLine("FAIL поток: " + smErr);
+				}
+				else
+				{
+					stringBuilder.AppendLine("ok   поток: успех приёма — по объёму, Content-Length (свой заголовок и своя длина у каждого ответа keep-alive, тело после заголовков, короткий ответ с FIN) или FIN с данными; ретрансмиссии сервера байты не добавляют; TLS-рукопожатие не в счёт до Finished, признак TLS живёт на соединении; вставший поток (окно 3 с, тишина 1.5 с, от 2 ретрансмиссий сегмента клиента; upload и новые сегменты — не stall) — отказ и смена приёма; ACK-детектор (этап 4): сервер не подтверждает данные дольше порога (EWMA TTFB × 3, 1.5–4 с, по умолчанию 2 с) — одно событие на эпизод, частичный ACK перезапускает отсчёт, голос/проба/выключенный AckWatch не наблюдаются, новый MarkDone и StreamReset чистят учёт; голос и «без обхода» не трогаются; своя на своём хосте — отказ в сети, на чужом — только отметка хоста; недавний успех хоста защищает от устаревшего stall; выключатель на ходу сбрасывает потоки; проба фона и калибровка в статистику не идут; повторный stall того же хоста и событие от прежнего приёма (в т.ч. приём сменили между событием и применением) приём не двигают и отказ не пишут; массовые затыки (3 разных хоста за 10 с) не меняют приёмы и не копят волну; пассивный рейтинг приёмов (2.31.10): EWMA TTFB, затухание 72 ч, кандидаты по рейтингу, сохранение и чтение старого файла без [metrics]");
+				}
+			}
+			catch (Exception exStream)
+			{
+				num++;
+				stringBuilder.AppendLine("FAIL поток: " + exStream.Message);
+			}
 			try
 			{
 				bool offClearOk;
@@ -3901,17 +5997,17 @@ namespace Trickster
 						// своих и встроенных — «без обхода» (2)
 						ResetWaveForTest();
 						CommitLearnForTest(famEdge, 1, localNet4);
-						lock (Sync)
+						lock (StrategyState.Gate)
 						{
-							FakeFailAt[famEdge] = DateTime.Now.AddMinutes(-11.0);
+							StrategyState.FakeFailAt[famEdge] = DateTime.Now.AddMinutes(-11.0);
 						}
 						Failover(famEdge);
 						int famFirst = GetHostTrick(famEdge);
 						bool famTried = false;
-						lock (Sync)
+						lock (StrategyState.Gate)
 						{
-							FailChainState famChain;
-							if (FailChain.TryGetValue(famEdge, out famChain)) famTried = famChain.Tried.Contains(famSameId);
+							StrategyState.FailChainState famChain;
+							if (StrategyState.FailChain.TryGetValue(famEdge, out famChain)) famTried = famChain.Tried.Contains(famSameId);
 						}
 						Failover(famEdge);
 						int famSecond = GetHostTrick(famEdge);
@@ -4038,9 +6134,9 @@ namespace Trickster
 						ShadowLearn.Reload();
 						ResetWaveForTest();
 						CommitLearnForTest("pref4.example", 1, localNet4);
-						lock (Sync)
+						lock (StrategyState.Gate)
 						{
-							FakeFailAt["pref4.example"] = DateTime.Now.AddMinutes(-11.0);
+							StrategyState.FakeFailAt["pref4.example"] = DateTime.Now.AddMinutes(-11.0);
 						}
 						Failover("pref4.example");
 						int pref4First = GetHostTrick("pref4.example");
@@ -4149,8 +6245,8 @@ namespace Trickster
 						pref8Own.Fool = 1;
 						int pref8Id = CustomStrategies.Register(pref8Own);
 						bool pref8Marked = pref8Id >= 100 && CustomStrategies.NoteFailed(pref8Own.Signature, localNet4);
-						// делаем запись tried невозможной: на месте файла — каталог (strategies.txt при этом пишется)
-						string pref8Tried = Path.Combine(prefDir, "engine-strategies-tried.txt");
+						// делаем запись состояния невозможной: на месте файла состояния — каталог
+						string pref8Tried = Path.Combine(prefDir, StrategyState.StateFileName);
 						bool pref8Blocked = false;
 						bool pref8ClearFailed;
 						try
@@ -4182,11 +6278,11 @@ namespace Trickster
 						if (!pref8Ok)
 						{
 							num++;
-							stringBuilder.AppendLine("FAIL фон: сбой записи tried при подтверждении (" + pref8Id + ", " + pref8Marked + ", " + pref8ClearFailed + ", " + pref8Kept + ", " + pref8ConfirmFails + ", " + pref8Confirmed + ")");
+							stringBuilder.AppendLine("FAIL фон: сбой записи состояния при подтверждении (" + pref8Id + ", " + pref8Marked + ", " + pref8ClearFailed + ", " + pref8Kept + ", " + pref8ConfirmFails + ", " + pref8Confirmed + ")");
 						}
 						else
 						{
-							stringBuilder.AppendLine("ok   фон: сбой записи tried при снятии отметок — откат, подтверждение не засчитано");
+							stringBuilder.AppendLine("ok   фон: сбой записи состояния при снятии отметок — откат, подтверждение не засчитано");
 						}
 						// ResolveCurrentProbe — ветка ShadowLearnTick после двух успешных проб текущего приёма
 						int rpCid;
@@ -4242,6 +6338,51 @@ namespace Trickster
 					else
 					{
 						stringBuilder.AppendLine("ok   фон: штатные переходы отказа 0→1 (hfs→fake) и 1→3 (fake→fake+multisplit+seqovl) не считаются пройденными");
+					}
+					// волна блокировок считается только по выученным приёмам: отказы дефолтного hostfakesplit на новых хостах
+					// (в том числе сразу после сброса выученного) волну не поднимают — иначе сброс сам себя воспроизводит
+					ResetWaveForTest();
+					CommitLearnForTest("est-1.example", 5, localNet4);
+					CommitLearnForTest("est-2.example", 5, localNet4);
+					CommitLearnForTest("est-3.example", 5, localNet4);
+					Failover("fresh-1.example");
+					Failover("fresh-2.example");
+					Failover("fresh-3.example");
+					bool waveFreshQuiet = !InWave;
+					Failover("est-1.example");
+					Failover("est-2.example");
+					Failover("est-3.example");
+					bool waveEstablished = InWave;
+					ResetWaveForTest();
+					// хост выучен в другой сети: после смены сети действует дефолт, его отказ волну не поднимает
+					// (MINOR DeepSeek 29.12.2026: NetHostKnown раньше не учитывался в IsEstablishedTrick)
+					CommitLearnForTest("othernet-1.example", 0, localNet4);
+					CommitLearnForTest("othernet-2.example", 0, localNet4);
+					CommitLearnForTest("othernet-3.example", 0, localNet4);
+					SetNetForTest("net-other");
+					Failover("othernet-1.example");
+					Failover("othernet-2.example");
+					Failover("othernet-3.example");
+					bool waveOtherNetQuiet = !InWave;
+					SetNetForTest(localNet4);
+					ResetWaveForTest();
+					if (!waveOtherNetQuiet)
+					{
+						num++;
+						stringBuilder.AppendLine("FAIL фон: отказ дефолтного приёма после смены сети поднял волну");
+					}
+					else
+					{
+						stringBuilder.AppendLine("ok   фон: после смены сети дефолтный отказ хоста с записями других сетей волну не поднимает");
+					}
+					if (!waveFreshQuiet || !waveEstablished)
+					{
+						num++;
+						stringBuilder.AppendLine("FAIL фон: волна по выученным приёмам (свежие=" + waveFreshQuiet + ", выученные=" + waveEstablished + ")");
+					}
+					else
+					{
+						stringBuilder.AppendLine("ok   фон: волна считается по выученным приёмам, отказы дефолтного hostfakesplit её не поднимают");
 					}
 				}
 				finally
@@ -4302,23 +6443,26 @@ namespace Trickster
 				ForcedVoiceTrick = 4;
 				Failover("voice.learn.discord.media");
 				int value;
-				bool flag148 = TrickByHost.TryGetValue("voice.learn.discord.media", out value) && value == 3;
+				bool flag148 = StrategyState.TrickByHost.TryGetValue("voice.learn.discord.media", out value) && value == 3;
 				Failover("x.discord.media");
-				bool flag149 = !TrickByHost.ContainsKey("x.discord.media");
+				bool flag149 = !StrategyState.TrickByHost.ContainsKey("x.discord.media");
 				ForcedVoiceTrick = -1;
 				Failover("x.discord.media");
-				bool flag150 = !TrickByHost.ContainsKey("x.discord.media");
-				bool flag151 = !TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "x.discord.media"));
+				bool flag150 = !StrategyState.TrickByHost.ContainsKey("x.discord.media");
+				bool flag151 = !StrategyState.TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "x.discord.media"));
 				bool flag152 = !SetHostTrick("x.discord.media", 3, LocalNet);
+				string statePath = Path.Combine(StoreDirOverride, StrategyState.StateFileName);
+				if (File.Exists(statePath)) File.Delete(statePath);
 				File.WriteAllLines(Path.Combine(StoreDirOverride, "engine-tricks.txt"), new string[2]
 				{
 					"host|x.discord.media|2|" + DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
 					"host|keep.example|4|" + DateTime.Now.ToString("yyyy-MM-dd HH:mm")
 				});
 				LoadTricks();
-				bool flag153 = !TrickByHost.ContainsKey("x.discord.media") && TrickByHost.ContainsKey("keep.example");
-				TrickByHost.Remove("keep.example");
-				TrickStamp.Remove("host|keep.example");
+				bool flag153 = !StrategyState.TrickByHost.ContainsKey("x.discord.media") && StrategyState.TrickByHost.ContainsKey("keep.example");
+				StrategyState.TrickByHost.Remove("keep.example");
+				StrategyState.TrickStamp.Remove("host|keep.example");
+				if (File.Exists(statePath)) File.Delete(statePath);
 				File.WriteAllLines(Path.Combine(StoreDirOverride, "engine-tricks.txt"), new string[9]
 				{
 					"# epoch: 2",
@@ -4333,19 +6477,19 @@ namespace Trickster
 				});
 				LoadTricks();
 				string migratedText = File.ReadAllText(Path.Combine(StoreDirOverride, "engine-tricks.txt"));
-				bool discordMigratedOk = !TrickByHost.ContainsKey("discord.com") && !TrickByHost.ContainsKey("discord.gg") && TrickByHost.ContainsKey("cdn.discordapp.com") && TrickByHost["cdn.discordapp.com"] == 0 && TrickByHost.ContainsKey("keep.example") && TrickByHost["keep.example"] == 3 && !TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "discord.com")) && !TrickByHost.ContainsKey("discordapp.com") && !TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "discordapp.net")) && TrickByNet.ContainsKey("142.250.0.0/24") && TrickByNet["142.250.0.0/24"] == 3;
+				bool discordMigratedOk = !StrategyState.TrickByHost.ContainsKey("discord.com") && !StrategyState.TrickByHost.ContainsKey("discord.gg") && StrategyState.TrickByHost.ContainsKey("cdn.discordapp.com") && StrategyState.TrickByHost["cdn.discordapp.com"] == 0 && StrategyState.TrickByHost.ContainsKey("keep.example") && StrategyState.TrickByHost["keep.example"] == 3 && !StrategyState.TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "discord.com")) && !StrategyState.TrickByHost.ContainsKey("discordapp.com") && !StrategyState.TrickByNetHost.ContainsKey(NetHostKey(LocalNet, "discordapp.net")) && StrategyState.TrickByNet.ContainsKey("142.250.0.0/24") && StrategyState.TrickByNet["142.250.0.0/24"] == 3;
 				bool discordEpochOk = migratedText.IndexOf("# epoch: 3", StringComparison.Ordinal) >= 0 && migratedText.IndexOf("host|discord.com|4", StringComparison.Ordinal) < 0 && migratedText.IndexOf("host|discord.gg|3", StringComparison.Ordinal) < 0 && migratedText.IndexOf("net-host|v2:voice-test-net|discord.com", StringComparison.Ordinal) < 0 && migratedText.IndexOf("host|discordapp.com|4", StringComparison.Ordinal) < 0 && migratedText.IndexOf("net-host|v2:voice-test-net|discordapp.net", StringComparison.Ordinal) < 0;
 				string[] snapDefault = TrickSnapshot();
 				string[] snapFull = TrickSnapshot(true);
 				bool snapDefaultHidesHfs = Array.IndexOf(snapDefault, "приём: cdn.discordapp.com → hostfakesplit") < 0;
 				bool snapFullShowsHfs = Array.IndexOf(snapFull, "приём: cdn.discordapp.com → hostfakesplit") >= 0;
 				bool snapFullKeepsNet = Array.IndexOf(snapFull, "подсеть: 142.250.0.0/24 → fake+multisplit+seqovl") >= 0;
-				TrickByHost.Remove("cdn.discordapp.com");
-				TrickByHost.Remove("keep.example");
-				TrickStamp.Remove("host|cdn.discordapp.com");
-				TrickStamp.Remove("host|keep.example");
-				TrickByNet.Remove("142.250.0.0/24");
-				TrickStamp.Remove("net|142.250.0.0/24");
+				StrategyState.TrickByHost.Remove("cdn.discordapp.com");
+				StrategyState.TrickByHost.Remove("keep.example");
+				StrategyState.TrickStamp.Remove("host|cdn.discordapp.com");
+				StrategyState.TrickStamp.Remove("host|keep.example");
+				StrategyState.TrickByNet.Remove("142.250.0.0/24");
+				StrategyState.TrickStamp.Remove("net|142.250.0.0/24");
 				if (!flag137)
 				{
 					num++;

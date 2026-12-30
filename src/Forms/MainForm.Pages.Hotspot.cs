@@ -555,7 +555,7 @@ namespace Trickster
 				{
 					// на всё время переключения: сторож релея не должен снять запрет «выключено тумблером»
 					// по ещё не пропавшему адресу точки, пока StopHotspotRelay гасит релей
-					TricksterEngine.HotspotPowerSwitching = true;
+					TricksterEngine.BeginHotspotPowerSwitch();
 					if (!want)
 					{
 						// сначала запрещаем сторожу поднимать точку обратно и гасим релей, потом выключаем саму точку
@@ -569,7 +569,7 @@ namespace Trickster
 					ok = TricksterEngine.HotspotWifiPower(want, out error);
 				}
 				catch { error = "не удалось вызвать Windows"; }
-				finally { TricksterEngine.HotspotPowerSwitching = false; }
+				finally { TricksterEngine.EndHotspotPowerSwitch(); }
 				try
 				{
 					if (IsHandleCreated && !IsDisposed)

@@ -302,6 +302,18 @@ namespace Trickster
         /// <summary>Второй запрос на уже открытом соединении (keep-alive).</summary>
         private static double MeasureWarm(string url, int timeoutMs)
         {
+            Uri warmUri;
+            if (TricksterEngine.LocalRelayCoversHost(Uri.TryCreate(url, UriKind.Absolute, out warmUri) ? warmUri.Host : null))
+            {
+                int directCode;
+                double directMs;
+                string directError;
+                if (TricksterEngine.DirectHttpsGet(url, timeoutMs, true, true, out directCode, out directMs, out directError))
+                {
+                    return directMs;
+                }
+                return 10000;
+            }
             string group = "warm-" + Guid.NewGuid().ToString("N");
             double best = 10000;
             for (int i = 0; i < 2; i++)
@@ -476,6 +488,19 @@ namespace Trickster
         private static double MeasureOnce(string url, int timeoutMs, out bool ok)
         {
             ok = false;
+            Uri measureUri;
+            if (TricksterEngine.LocalRelayCoversHost(Uri.TryCreate(url, UriKind.Absolute, out measureUri) ? measureUri.Host : null))
+            {
+                int directCode;
+                double directMs;
+                string directError;
+                if (TricksterEngine.DirectHttpsGet(url, timeoutMs, false, true, out directCode, out directMs, out directError))
+                {
+                    ok = true;
+                    return directMs;
+                }
+                return 10000;
+            }
             try
             {
                 HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);

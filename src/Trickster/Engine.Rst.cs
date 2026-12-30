@@ -610,7 +610,11 @@ namespace Trickster
 			IPAddress iPAddress = null;
 			try
 			{
-				IPAddress[] hostAddresses = Dns.GetHostAddresses(host);
+				IPAddress[] hostAddresses = ResolveHostDirect(host, 3000);
+				if (hostAddresses == null)
+				{
+					throw new Exception("DNS не ответил");
+				}
 				for (int i = 0; i < hostAddresses.Length; i++)
 				{
 					if (hostAddresses[i].AddressFamily == AddressFamily.InterNetwork)

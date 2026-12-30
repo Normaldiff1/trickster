@@ -5,6 +5,7 @@ using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Text;
+using System.Threading;
 
 namespace Trickster
 {
@@ -22,7 +23,10 @@ namespace Trickster
 
 		// Идёт переключение точки доступа из интерфейса: сторож релея в это время не снимает запрет
 		// «выключено тумблером» по ещё не пропавшему адресу 192.168.137.1.
-		internal static volatile bool HotspotPowerSwitching;
+		private static int _hotspotPowerSwitching;
+		internal static bool HotspotPowerSwitching { get { return Volatile.Read(ref _hotspotPowerSwitching) > 0; } }
+		internal static void BeginHotspotPowerSwitch() { Interlocked.Increment(ref _hotspotPowerSwitching); }
+		internal static void EndHotspotPowerSwitch() { Interlocked.Decrement(ref _hotspotPowerSwitching); }
 
 		/// <summary>Проверка имени и пароля до запуска PowerShell: ошибки ввода видны сразу.</summary>
 		public static bool HotspotWifiValid(string ssid, string pass, out string error)
@@ -140,7 +144,7 @@ namespace Trickster
 		public static bool HotspotWifiPower(bool on, out string error)
 		{
 			error = null;
-			HotspotPowerSwitching = true;
+			BeginHotspotPowerSwitch();
 			try
 			{
 				string failure;
@@ -165,7 +169,7 @@ namespace Trickster
 			}
 			finally
 			{
-				HotspotPowerSwitching = false;
+				EndHotspotPowerSwitch();
 			}
 		}
 

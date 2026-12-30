@@ -97,6 +97,13 @@ namespace Trickster
             StringBuilder sb = new StringBuilder();
             sb.AppendLine("режим: fooling=ts, TTL " + (_engineTtl == 0 ? "не изменяется" : _engineTtl.ToString()));
             sb.Append(FormatTrickSnapshot(TricksterEngine.TrickSnapshot(), ReadTrickDates()));
+            string[] rating = StrategyMetrics.Snapshot(12);
+            if (rating.Length > 0)
+            {
+                sb.AppendLine();
+                sb.AppendLine("РЕЙТИНГ ПРИЁМОВ (реальные потоки)");
+                foreach (string line in rating) sb.AppendLine(line);
+            }
             string[] subnets = TricksterEngine.SubnetSnapshot();
             if (subnets.Length > 0)
             {

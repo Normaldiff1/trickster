@@ -106,7 +106,7 @@ namespace Trickster
 			return h.EndsWith(".discord.media", StringComparison.OrdinalIgnoreCase);
 		}
 
-		private static bool IsVoiceMediaHost(string h)
+		internal static bool IsVoiceMediaHost(string h)
 		{
 			if (h == null)
 			{

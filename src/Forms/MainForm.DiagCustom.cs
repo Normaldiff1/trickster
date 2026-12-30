@@ -397,17 +397,42 @@ namespace Trickster
                 board.Feed("Трикстер: telegram.org → fakedsplit (tls mod)", now.AddSeconds(8));
                 FlowLane tg = board.Find("telegram.org");
                 if (tg == null || tg.Trick != "fakedsplit" || tg.Family != "split") return "feature-ui: FAIL flow lane family tls mod";
-                // Вытесненная полоса (>10) возвращается через прямой трафик: приём и семейство — из памяти.
+                // Вытесняется самая давняя полоса (а не только что появившаяся): новые остаются, старые уходят.
                 board.Feed("Трикстер: h0.example → fake", now.AddSeconds(9));
                 board.Feed("Трикстер: h1.example → fake", now.AddSeconds(10));
                 board.Feed("Трикстер: h2.example → fake", now.AddSeconds(11));
                 board.Feed("Трикстер: h3.example → fake", now.AddSeconds(12));
                 board.Feed("Трикстер: x.example → fake+fakedsplit", now.AddSeconds(13));
                 board.Feed("Трикстер: h4.example → fake", now.AddSeconds(14));
-                if (board.Find("x.example") != null) return "feature-ui: FAIL flow drop oldest";
+                if (board.Find("redirector.googlevideo.com") != null || board.Find("x.example") == null || board.Lanes[0].Host != "h4.example") return "feature-ui: FAIL flow drop oldest";
+                // свежий трафик поднимает полосу наверх
                 board.UpdateDirectLive("x.example\t162.159.135.232\t4096\t1000\n", now.AddSeconds(20));
                 FlowLane xb = board.Find("x.example");
                 if (xb == null || xb.Trick != "fakedsplit" || xb.Family != "fakedsplit") return "feature-ui: FAIL flow lane family restored";
+                if (board.Lanes[0].Host != "x.example") return "feature-ui: FAIL flow fresh traffic on top";
+                // Равный SeenAt (пачка подключений в одном такте): жертва — нижняя строка, а не верхняя свежая.
+                FlowBoard tie = new FlowBoard();
+                DateTime tieNow = new DateTime(2026, 12, 27, 2, 0, 0, DateTimeKind.Utc);
+                for (int ti = 0; ti < 10; ti++)
+                {
+                    tie.Feed("Трикстер: t" + ti + ".example → fake", tieNow);
+                }
+                tie.Feed("Трикстер: t10.example → fake", tieNow);
+                if (tie.Find("t0.example") != null || tie.Find("t1.example") == null || tie.Find("t10.example") == null || tie.Lanes[0].Host != "t10.example") return "feature-ui: FAIL flow drop oldest tie";
+                // Свежие байты раньше окна замера (0.35 с): полоса обновляется и поднимается наверх сразу,
+                // а не после следующего такта (NIT DeepSeek 29.12.2026).
+                FlowBoard fresh = new FlowBoard();
+                DateTime freshNow = new DateTime(2026, 12, 27, 3, 0, 0, DateTimeKind.Utc);
+                for (int fi = 0; fi < 10; fi++)
+                {
+                    fresh.UpdateDirectLive("f" + fi + ".example\t142.250.74.9\t4096\t1000\n", freshNow);
+                }
+                fresh.UpdateDirectLive("f0.example\t142.250.74.9\t8192\t1000\n", freshNow.AddMilliseconds(300));
+                FlowLane f0 = fresh.Find("f0.example");
+                if (f0 == null || f0.SeenAt != freshNow.AddMilliseconds(300) || fresh.Lanes[0].Host != "f0.example") return "feature-ui: FAIL flow fresh bytes first tick";
+                fresh.UpdateDirectLive("f9.example\t142.250.74.9\t8192\t1000\n", freshNow.AddMilliseconds(300));
+                fresh.UpdateDirectLive("f10.example\t142.250.74.9\t4096\t1000\n", freshNow.AddMilliseconds(300));
+                if (fresh.Find("f1.example") != null || fresh.Find("f0.example") == null || fresh.Lanes[0].Host != "f10.example" || fresh.Lanes[2].Host != "f0.example") return "feature-ui: FAIL flow fresh bytes touch drop";
                 // Полоса, ушедшая по простою (>90 с), возвращается по живому трафику с тем же приёмом и семейством.
                 board.Feed("Трикстер: idle.example → fake", now.AddSeconds(21));
                 board.Age(now.AddSeconds(120));

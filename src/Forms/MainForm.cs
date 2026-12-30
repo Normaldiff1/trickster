@@ -516,7 +516,7 @@ namespace Trickster
             };
             tuning.Controls.Add(_slRepeat);
 
-            Panel dns = Ui.Card(p,Pad,340,704,148);
+            Panel dns = Ui.Card(p,Pad,340,704,160);
             Ui.Label(dns,"DNS И ДОСТУП",Theme.Micro,Theme.Dim,16,8,300,20);
             _tgDoh = MakeSettingToggle(dns,"Свои DNS-ответы (DoH + hosts)",26);
             _tgDoh.ValueChanged += delegate
@@ -532,20 +532,20 @@ namespace Trickster
                 if (_autoIp) { StartAutoIpTimer(); AutoSearchIps(); }
                 else ApplyDohHosts(_dohEnabled);
             };
-            AccentButton dohNow = new AccentButton("Применить DNS сейчас") { Size = new Size(200,30), Location = new Point(16,78) };
+            AccentButton dohNow = new AccentButton("Применить DNS сейчас") { Size = new Size(200,30), Location = new Point(16,84) };
             dohNow.Click += delegate
             {
                 if (_autoIp) { StartAutoIpTimer(); AutoSearchIps(); }
                 else ApplyDohHosts(_dohEnabled);
             };
-            AccentButton dohEdit = new AccentButton("Настроить DoH") { Size = new Size(160,30), Location = new Point(224,78) };
+            AccentButton dohEdit = new AccentButton("Настроить DoH") { Size = new Size(160,30), Location = new Point(224,84) };
             dohEdit.Click += delegate
             {
                 try { Process.Start("notepad.exe","\""+DohHostsPath+"\""); }
                 catch (Exception ex) { Append("Не удалось открыть файл доменов: "+ex.Message,Theme.Err); }
             };
             dns.Controls.Add(dohNow); dns.Controls.Add(dohEdit);
-            _lblDohState = Ui.Label(dns,"Домены и серверы: doh-hosts.txt и doh-servers.txt.\n«Настроить DoH» открывает список доменов в Блокноте.",Theme.Small,Theme.Muted,16,110,660,34);
+            _lblDohState = Ui.Label(dns,"Домены и серверы: doh-hosts.txt и doh-servers.txt.\n«Настроить DoH» открывает список доменов в Блокноте.",Theme.Small,Theme.Muted,16,122,660,34);
             _lblDohState.AutoEllipsis = true;
 
             p.Layout += delegate

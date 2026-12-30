@@ -368,17 +368,12 @@ namespace Trickster
 					{
 						break;
 					}
-					Task<IPAddress[]> hostAddressesAsync = Dns.GetHostAddressesAsync(host);
 					int millisecondsTimeout = ((num3 < 700) ? num3 : 700);
-					if (hostAddressesAsync == null || !hostAddressesAsync.Wait(millisecondsTimeout))
-					{
-						continue;
-					}
+					IPAddress[] result = ResolveHostDirect(host, millisecondsTimeout);
 					if (!Running || Volatile.Read(ref _runId) != runId)
 					{
 						return;
 					}
-					IPAddress[] result = hostAddressesAsync.Result;
 					if (result == null || result.Length == 0)
 					{
 						continue;

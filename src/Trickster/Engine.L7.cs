@@ -31,6 +31,10 @@ namespace Trickster
 
 		private static readonly Dictionary<string, DateTime> HandledAt = new Dictionary<string, DateTime>(StringComparer.Ordinal);
 
+		// приём, под которым соединение обработано (MarkDone): ACK-детектор судит отказ именно по нему,
+		// даже если хост успел переключиться на другой приём, пока шло это соединение
+		private static readonly Dictionary<string, int> HandledTrick = new Dictionary<string, int>(StringComparer.Ordinal);
+
 		private static bool ApplySni(byte[] packet, uint readLen, byte[] addr, int ipHdr, int tcpHdr, uint seq, string sni, bool learn, out bool applied)
 		{
 			applied = false;
@@ -298,6 +302,14 @@ namespace Trickster
 			{
 				return false;
 			}
+			// Этап 2 (2.31.5): исходящий сегмент клиента по уже обработанному потоку — признак жизни,
+			// если сервер уже что-то прислал, а поток всё ещё не подтверждён (вызывается под lock (Sync)).
+			string flowKey = FlowKey(packet, ipHdr);
+			uint seq = SeqOf(packet, ipHdr);
+			long nowTicks = DateTime.UtcNow.Ticks;
+			StreamClient(flowKey, num2, seq, nowTicks);
+			// Этап 4 (2.31.8): данные клиента ждут ACK сервера — по нему видно, что поток встал, раньше ретрансмитов
+			AckWatchClient(flowKey, num2, seq, SrcPort(packet, ipHdr), nowTicks);
 			byte b = packet[num];
 			if (b == 22)
 			{
@@ -308,7 +320,7 @@ namespace Trickster
 				return TryHttp(packet, readLen, addr, ipHdr, tcpHdr);
 			}
 			Flow value;
-			if (Flows.TryGetValue(FlowKey(packet, ipHdr), out value) && !value.Done && value.Len > 0)
+			if (Flows.TryGetValue(flowKey, out value) && !value.Done && value.Len > 0)
 			{
 				if (!value.Http)
 				{
@@ -505,6 +517,10 @@ namespace Trickster
 			}
 			Interlocked.Increment(ref _httpTricks);
 			LogFirst(text2, " → HTTP: Host в верхнем регистре + разрез перед Host:" + ((value.Len > num2) ? " (склейка заголовков)" : ""));
+			int httpLen = value.Len;
+			MarkDone(key, value, true, value.BaseSeq, text2);
+			// первый запрос: HandledHosts появляется только в MarkDone — учитываем его сразу, не дожидаясь keep-alive
+			AckWatchClient(key, httpLen, value.BaseSeq, SrcPort(packet, ipHdr), DateTime.UtcNow.Ticks);
 			Flows.Remove(key);
 			return true;
 		}
@@ -549,6 +565,10 @@ namespace Trickster
 				bool applied2;
 				bool result = ApplySni(packet, readLen, addr, ipHdr, tcpHdr, num4, text, learn, out applied2);
 				MarkDone(key, null, applied2, num4, applied2 ? text : null);
+				if (applied2)
+				{
+					AckWatchClient(key, num3, num4, SrcPort(packet, ipHdr), DateTime.UtcNow.Ticks);
+				}
 				return result;
 			}
 			if (!flag2 && (!flag || value.Len <= 0))
@@ -651,7 +671,9 @@ namespace Trickster
 					NoteClientHello(text2, packet, ipHdr, tcpHdr, value.BaseSeq);
 				}
 				NoteApplied(text2, 0, SrcPort(packet, ipHdr));
+				int tlsLenA = value.Len;
 				MarkDone(key, value, true, value.BaseSeq, text2);
+				AckWatchClient(key, tlsLenA, value.BaseSeq, SrcPort(packet, ipHdr), DateTime.UtcNow.Ticks);
 				return true;
 			}
 			bool flag4 = false;
@@ -708,7 +730,9 @@ namespace Trickster
 					NoteClientHello(text2, packet, ipHdr, tcpHdr, value.BaseSeq);
 				}
 				NoteApplied(text2, num6, SrcPort(packet, ipHdr));
+				int tlsLenB = value.Len;
 				MarkDone(key, value, true, value.BaseSeq, text2);
+				AckWatchClient(key, tlsLenB, value.BaseSeq, SrcPort(packet, ipHdr), DateTime.UtcNow.Ticks);
 				return true;
 			}
 			bool sent = false;
@@ -734,7 +758,12 @@ namespace Trickster
 				Flows.Remove(key);
 				return false;
 			}
+			int tlsLenC = value.Len;
 			MarkDone(key, value, sent, value.BaseSeq, sent ? text2 : null);
+			if (sent)
+			{
+				AckWatchClient(key, tlsLenC, value.BaseSeq, SrcPort(packet, ipHdr), DateTime.UtcNow.Ticks);
+			}
 			return true;
 		}
 

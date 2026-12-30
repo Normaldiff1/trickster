@@ -165,16 +165,17 @@ namespace Trickster
                 string host = s.Substring(0, d).Trim();
                 FlowLane lane = Find(host);
                 if (lane == null) lane = NewLane(host, now);
-                lane.OldTrick = "";
-                lane.Trick = "без обхода";
-                lane.Family = "direct";
-                lane.Kind = 4;
-                lane.Tag = "";
-                lane.Waiting = false;
-                lane.HotUntil = DateTime.MinValue;
-                lane.SeenAt = now;
-                RememberTrick(lane);
-                TickerText = host + ": fake не помог дважды · без обхода";
+                    lane.OldTrick = "";
+                    lane.Trick = "без обхода";
+                    lane.Family = "direct";
+                    lane.Kind = 4;
+                    lane.Tag = "";
+                    lane.Waiting = false;
+                    lane.HotUntil = DateTime.MinValue;
+                    lane.SeenAt = now;
+                    RememberTrick(lane);
+                    Touch(lane);
+                    TickerText = host + ": fake не помог дважды · без обхода";
                 TickerAt = now;
                 return true;
             }
@@ -209,6 +210,7 @@ namespace Trickster
                     if (lane.Family != fam) { lane.Family = fam; changed = true; }
                     if (changed) RememberTrick(lane);
                     lane.SeenAt = now;
+                    Touch(lane);
                     TickerText = host + ": " + trick + " · поток пошёл";
                     TickerAt = now;
                     return true;
@@ -331,6 +333,7 @@ namespace Trickster
                     lane.Ms = sum / c2;
                 }
                 UpdateSpeed(lane, kv.Value, now);
+                if (lane.SeenAt == now) Touch(lane);
             }
             for (int i = Lanes.Count - 1; i >= 0; i--)
             {
@@ -374,6 +377,7 @@ namespace Trickster
                 string ip;
                 if (lane.Ip.Length == 0 && ips.TryGetValue(kv.Key, out ip)) lane.Ip = ip;
                 UpdateSpeed(lane, kv.Value, now);
+                if (lane.SeenAt == now) Touch(lane);
             }
         }
 
@@ -383,7 +387,19 @@ namespace Trickster
             {
                 l.Bytes = bytes;
                 l.BytesAt = now;
+                if (bytes > 0)
+                {
+                    l.SeenAt = now;
+                    l.Waiting = false;
+                }
                 return;
+            }
+            if (bytes > l.Bytes)
+            {
+                // свежие байты: полоса живая уже сейчас, не дожидаясь окна замера (NIT DeepSeek 29.12.2026:
+                // иначе DropOldest успевал вытеснить её до следующего такта)
+                l.SeenAt = now;
+                l.Waiting = false;
             }
             double dt = (now - l.BytesAt).TotalSeconds;
             if (dt < 0.35) return;
@@ -393,11 +409,6 @@ namespace Trickster
             l.SpeedBps = l.SpeedBps <= 0 ? (long)inst : (long)(l.SpeedBps * 0.5 + inst * 0.5);
             l.Bytes = bytes;
             l.BytesAt = now;
-            if (delta > 0)
-            {
-                l.SeenAt = now;
-                l.Waiting = false;
-            }
             l.Period = PeriodFor(l.SpeedBps);
         }
 
@@ -451,19 +462,37 @@ namespace Trickster
             if (_old.TryGetValue(l.Host, out o)) l.OldTrick = o;
             string f;
             if (_family.TryGetValue(l.Host, out f)) l.Family = f;
-            Lanes.Add(l);
+            // новые — в начало: иначе при переполнении вытеснялся бы как раз последний добавленный
+            Lanes.Insert(0, l);
             return l;
         }
 
         private void DropOldest(DateTime now)
         {
+            // вытесняем самую давнюю полосу по SeenAt (сначала не-reлей и не «горячие»),
+            // а не последнюю в списке: новые подключения должны оставаться, старые — уходить
             int victim = -1;
-            for (int i = Lanes.Count - 1; i >= 0; i--)
+            for (int pass = 0; pass < 3 && victim < 0; pass++)
             {
-                if (!Lanes[i].Relay && !Lanes[i].Hot(now)) { victim = i; break; }
+                for (int i = 0; i < Lanes.Count; i++)
+                {
+                    FlowLane l = Lanes[i];
+                    if (pass == 0 && (l.Relay || l.Hot(now))) continue;
+                    if (pass == 1 && l.Relay) continue;
+                    // при равном SeenAt (пачка подключений в одном такте) жертва — нижняя, самая старая по позиции
+                    if (victim < 0 || l.SeenAt <= Lanes[victim].SeenAt) victim = i;
+                }
             }
-            if (victim < 0) victim = Lanes.Count - 1;
             if (victim >= 0) Lanes.RemoveAt(victim);
+        }
+
+        // полоса с новым событием или свежими байтами — наверх списка
+        private void Touch(FlowLane lane)
+        {
+            int idx = Lanes.IndexOf(lane);
+            if (idx <= 0) return;
+            Lanes.RemoveAt(idx);
+            Lanes.Insert(0, lane);
         }
 
         private void RememberTrick(FlowLane lane)

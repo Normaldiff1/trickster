@@ -53,6 +53,50 @@ namespace Trickster
 		// чтобы два параллельных соединения одного хоста не продвинули приём дважды.
 		private static readonly object RelayFailLock = new object();
 
+		// Локальные порты исходящих соединений релея: по ним StreamConfirm/AckWatch узнают поток релея
+		// и не пишут его исход в рейтинг второй раз (владелец учёта — HandleRelayClient).
+		private static readonly object RelayPortLock = new object();
+
+		private static readonly Dictionary<int, int> RelayLocalPorts = new Dictionary<int, int>();
+
+		private static void RelayMarkLocalPort(int port)
+		{
+			lock (RelayPortLock)
+			{
+				int c;
+				RelayLocalPorts.TryGetValue(port, out c);
+				RelayLocalPorts[port] = c + 1;
+			}
+		}
+
+		private static void RelayUnmarkLocalPort(int port)
+		{
+			lock (RelayPortLock)
+			{
+				int c;
+				if (!RelayLocalPorts.TryGetValue(port, out c)) return;
+				if (c <= 1) RelayLocalPorts.Remove(port);
+				else RelayLocalPorts[port] = c - 1;
+			}
+		}
+
+		internal static bool IsRelayLocalPort(int port)
+		{
+			if (port <= 0) return false;
+			lock (RelayPortLock)
+			{
+				return RelayLocalPorts.ContainsKey(port);
+			}
+		}
+
+		// Снять отметку порта у соединения (порт обнуляется, чтобы finally не снял его повторно).
+		private static void RelayDropLocalPort(ref int port)
+		{
+			if (port <= 0) return;
+			RelayUnmarkLocalPort(port);
+			port = -1;
+		}
+
 		private static volatile string _relayLastError;
 
 		private static long _relayDnsRedirected;
@@ -82,10 +126,34 @@ namespace Trickster
 
 		private static readonly HashSet<string> RelayLogged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
+		// 2.31.11: кэш альтернативных адресов хоста на 300 с: гонка IP стартует сразу, без DNS на каждом соединении.
+		private static readonly Dictionary<string, RelayAltEntry> RelayAltCache = new Dictionary<string, RelayAltEntry>(StringComparer.OrdinalIgnoreCase);
+
 		private static readonly List<TcpClient> RelayClients = new List<TcpClient>();
+
+		// 2.31.13: отдельный пул сокетов локального релея (пилот LocalRelay) — его остановка не рвёт соединения точки доступа и наоборот.
+		private static readonly List<TcpClient> LocalRelayClients = new List<TcpClient>();
 
 		// Установленные соединения релея для живой панели «Поток» (меняется под тем же замком RelayClients).
 		private static readonly List<RelayConn> RelayLive = new List<RelayConn>();
+		// Список живых соединений общий для релея точки доступа и локального релея: один замок на всех.
+		private static readonly object RelayLiveLock = new object();
+
+		private static void RelayLiveAdd(RelayConn conn)
+		{
+			lock (RelayLiveLock)
+			{
+				RelayLive.Add(conn);
+			}
+		}
+
+		private static void RelayLiveRemove(RelayConn conn)
+		{
+			lock (RelayLiveLock)
+			{
+				RelayLive.Remove(conn);
+			}
+		}
 
 		private static int _relayActive;
 
@@ -125,6 +193,12 @@ namespace Trickster
 			public long ToClient;
 
 			public long FromClient;
+		}
+
+		private sealed class RelayAltEntry
+		{
+			public List<IPAddress> Ips;
+			public DateTime At;
 		}
 
 		public static bool HotspotRelayActive
@@ -201,7 +275,7 @@ namespace Trickster
 		internal static string HotspotRelayLive()
 		{
 			StringBuilder sb = new StringBuilder();
-			lock (RelayClients)
+			lock (RelayLiveLock)
 			{
 				foreach (RelayConn c in RelayLive)
 				{
@@ -230,6 +304,31 @@ namespace Trickster
 				return false;
 			}
 			return IsTarget(host);
+		}
+
+		// 2.31.13: локальный релей и точка доступа используют один обработчик соединений, но разные пулы сокетов и флаги.
+		private static List<TcpClient> RelayPool(bool local)
+		{
+			return local ? LocalRelayClients : RelayClients;
+		}
+
+		private static bool RelayIsOn(bool local)
+		{
+			return local ? LocalRelayOn : RelayOn;
+		}
+
+		private static string RelayLogPrefix(bool local)
+		{
+			return local ? "Трикстер: локальный релей: " : "Трикстер: точка доступа — релей: ";
+		}
+
+		private sealed class RelayJob
+		{
+			public TcpClient Client;
+			public bool Local;
+			public long RedirKey;
+			public long RedirToken;
+			public uint RedirOrigIp;
 		}
 
 		internal static bool StartHotspotRelay()
@@ -1015,6 +1114,12 @@ namespace Trickster
 		/// </summary>
 		internal static byte[] BuildRelayDnsResponse(byte[] packet, int len, out int respLen, out string host)
 		{
+			return BuildDnsRedirect(packet, len, new byte[] { 192, 168, 137, 1 }, out respLen, out host);
+		}
+
+		/// <summary>DNS-ответ-перенаправление: A → answer (4 байта), прочие типы → NODATA. null — не наш запрос.</summary>
+		internal static byte[] BuildDnsRedirect(byte[] packet, int len, byte[] answer, out int respLen, out string host)
+		{
 			respLen = 0;
 			host = null;
 			if (packet == null || len < 20 + 8 + 12)
@@ -1107,10 +1212,10 @@ namespace Trickster
 				resp[a + 5] = 1;
 				resp[a + 9] = 30;
 				resp[a + 11] = 4;
-				resp[a + 12] = 192;
-				resp[a + 13] = 168;
-				resp[a + 14] = 137;
-				resp[a + 15] = 1;
+				resp[a + 12] = answer[0];
+				resp[a + 13] = answer[1];
+				resp[a + 14] = answer[2];
+				resp[a + 15] = answer[3];
 			}
 			respLen = total;
 			return resp;
@@ -1192,7 +1297,7 @@ namespace Trickster
 					Thread worker = new Thread(new ParameterizedThreadStart(HandleRelayClient));
 					worker.IsBackground = true;
 					worker.Name = "Trickster-relay-conn";
-					worker.Start(client);
+					worker.Start(new RelayJob { Client = client, Local = false });
 				}
 				catch
 				{
@@ -1214,13 +1319,23 @@ namespace Trickster
 
 		private static void HandleRelayClient(object state)
 		{
-			TcpClient client = (TcpClient)state;
+			RelayJob job = state as RelayJob;
+			if (job == null || job.Client == null)
+			{
+				return;
+			}
+			TcpClient client = job.Client;
+			bool local = job.Local;
+			List<TcpClient> pool = RelayPool(local);
+			string prefix = RelayLogPrefix(local);
 			TcpClient remote = null;
 			RelayConn conn = new RelayConn();
+			int relayTrick = -1;
+			int relayLocalPort = -1;
 			conn.StartTicks = DateTime.UtcNow.Ticks;
 			try
 			{
-				if (!RelayOn)
+				if (!RelayIsOn(local))
 				{
 					return;
 				}
@@ -1255,6 +1370,19 @@ namespace Trickster
 					}
 					if (buf[pos] != 0x16 || buf[pos + 1] != 0x03)
 					{
+						// 2.31.14: не-TLS на 443, завёрнутый TCP-редиректом (например, HTTP/1 на 443) — напрямую
+						// к исходному адресу, без обхода и без закрытия соединения.
+						if (local)
+						{
+							uint origPlain = (job.RedirKey == 0L) ? 0u : job.RedirOrigIp;
+							if (origPlain != 0u)
+							{
+								conn.Host = "ip " + LocalRelayIpText(origPlain);
+								conn.Ip = LocalRelayIpText(origPlain);
+								RelayLocalPassThrough(client, cs, buf, have, prefix, conn, origPlain, ref remote, ref relayLocalPort);
+								return;
+							}
+						}
 						return;
 					}
 					int recLen = (buf[pos + 3] << 8) | buf[pos + 4];
@@ -1285,11 +1413,25 @@ namespace Trickster
 						break;
 					}
 				}
-				if (!RelayOn)
+				if (!RelayIsOn(local))
 				{
 					return;
 				}
-				LogRelayOnce("Трикстер: точка доступа — релей: SNI " + (host ?? "<нет>"));
+				LogRelayOnce(prefix + "SNI " + (host ?? "<нет>"));
+				bool isTarget = host != null && RelayTargetHost(host.ToLowerInvariant());
+				if (!isTarget && local)
+				{
+					// Соединение с этого ПК, завёрнутое TCP-редиректом: не цель (или без SNI) — напрямую к
+					// исходному адресу, без обхода и без подмены сертификата.
+					uint orig = (job.RedirKey == 0L) ? 0u : job.RedirOrigIp;
+					if (orig != 0u)
+					{
+						conn.Host = host ?? ("ip " + LocalRelayIpText(orig));
+						conn.Ip = LocalRelayIpText(orig);
+						RelayLocalPassThrough(client, cs, buf, have, prefix, conn, orig, ref remote, ref relayLocalPort);
+						return;
+					}
+				}
 				if (host == null)
 				{
 					return;
@@ -1303,113 +1445,77 @@ namespace Trickster
 				IPAddress ip = RelayResolve(host);
 				if (ip == null)
 				{
-					LogRelayOnce("Трикстер: точка доступа — релей: не удалось разрешить " + host);
+					LogRelayOnce(prefix + "не удалось разрешить " + host);
 					return;
 				}
-				// Если сервер молчит после ClientHello (мёртвый/заблокированный IP), пробуем другой адрес:
-				// другие A-записи имени и (для *.googlevideo.com) узлы redirector.googlevideo.com —
-				// у них общий wildcard-сертификат, SNI остаётся клиентским. Альтернативы резолвим лениво,
-				// только когда основной адрес не ответил: иначе каждое соединение платило бы лишним DNS.
+				// 2.31.11: гонка IP. Кандидаты (основной адрес + альтернативы из кэша или дозапрошенные в фоне)
+				// подключаются одновременно; побеждает первый, кто ответил на ClientHello. Мёртвый IP больше не
+				// платит RelayReplyTimeoutMs перед следующим — все кандидаты ждут ответа параллельно.
 				List<IPAddress> candidates = new List<IPAddress>();
 				candidates.Add(ip);
 				bool alternatesLoaded = false;
+				System.Threading.Tasks.Task<List<IPAddress>> altTask = null;
+				List<IPAddress> cachedAlts = RelayAlternatesCached(host);
+				if (cachedAlts != null)
+				{
+					alternatesLoaded = true;
+					AddRelayCandidates(candidates, cachedAlts);
+				}
+				else
+				{
+					altTask = System.Threading.Tasks.Task.Factory.StartNew<List<IPAddress>>(delegate
+					{
+						List<IPAddress> resolved = RelayAlternatesResolve(host);
+						RelayAlternatesStore(host, resolved);
+						return resolved;
+					}, System.Threading.Tasks.TaskCreationOptions.LongRunning);
+				}
 				NetworkStream rs = null;
-				byte[] firstBuf = new byte[16384];
+				byte[] firstBuf = null;
 				int firstN = 0;
 				IPAddress used = null;
 				DateTime retryDeadline = DateTime.UtcNow.AddSeconds(10);
 				int ci = 0;
 				int attempts = 0;
 				bool keepWaiting = false;
-				while (ci < candidates.Count && attempts < 4 && DateTime.UtcNow < retryDeadline)
+				RelayRaceAttempt winnerAttempt = null;
+				RelayRaceAttempt fallbackWinner = null;
+				int trickAtSend = 0;
+				int raceMs = 0;
+				int raceCount = 0;
+				while (true)
 				{
-					IPAddress cur = candidates[ci++];
-					attempts++;
-					if (!RelayOn)
+					if (!RelayIsOn(local))
 					{
 						return;
 					}
-					remote = new TcpClient();
-					remote.NoDelay = true;
-					remote.SendTimeout = 8000;
-					EnableRelayKeepAlive(remote);
-					// В список — ДО подключения: иначе Stop/закрытие релея не закроет сокет,
-					// пока ConnectAsync висит на SYN-ретрансмитах. Проверка RelayOn — под тем же
-					// замком, что и снимок/очистка списка в StopHotspotRelay.
-					lock (RelayClients)
+					if (ci >= candidates.Count)
 					{
-						if (!RelayOn)
+						if (alternatesLoaded)
 						{
-							try
-							{
-								remote.Close();
-							}
-							catch
-							{
-							}
-							remote = null;
-							return;
+							break;
 						}
-						RelayClients.Add(remote);
-					}
-					System.Threading.Tasks.Task connectTask = remote.ConnectAsync(cur, RelayPort);
-					bool connected = false;
-					try
-					{
-						int connectWait = (int)(retryDeadline - DateTime.UtcNow).TotalMilliseconds;
-						if (connectWait > 6000)
+						alternatesLoaded = true;
+						AddRelayCandidates(candidates, WaitRelayAlternates(altTask, retryDeadline));
+						if (ci >= candidates.Count)
 						{
-							connectWait = 6000;
-						}
-						if (connectWait < 500)
-						{
-							connectWait = 500;
-						}
-						connected = connectTask.Wait(connectWait);
-						if (!connected)
-						{
-							connectTask.ContinueWith(delegate(System.Threading.Tasks.Task tt) { Exception ignored = tt.Exception; });
+							break;
 						}
 					}
-					catch
+					List<IPAddress> round = new List<IPAddress>();
+					while (ci < candidates.Count && round.Count < RelayRaceMax)
 					{
-						connected = false;
+						round.Add(candidates[ci++]);
 					}
-					if (!connected)
-					{
-						LogRelayOnce("Трикстер: точка доступа — релей: сервер " + host + " (" + cur + ") не ответил");
-						lock (RelayClients)
-						{
-							RelayClients.Remove(remote);
-						}
-						try
-						{
-							remote.Close();
-						}
-						catch
-						{
-						}
-						remote = null;
-						if (!alternatesLoaded)
-						{
-							alternatesLoaded = true;
-							candidates.AddRange(RelayAlternates(host, ip));
-						}
-						Interlocked.Increment(ref _relayRetries);
-						continue;
-					}
-					used = cur;
-					conn.Ip = cur.ToString();
-					conn.ConnectMs = (DateTime.UtcNow.Ticks - conn.StartTicks) / 10000;
-					rs = remote.GetStream();
-					int trickAtSend = TrickOrDefault(host, LocalNet);
-					rs.Write(buf, 0, have);
-					Interlocked.Exchange(ref conn.HelloTicks, DateTime.UtcNow.Ticks);
-					// Ждём первый байт ответа: мёртвый IP (TCP открыт, TLS молчит) отсеивается за RelayReplyTimeoutMs.
-					// Последняя попытка (когда альтернативы уже перебраны) ждёт дольше — на случай медленного, но живого сервера.
-					bool lastChance = alternatesLoaded && ci >= candidates.Count;
-					int replyWait = lastChance ? 4000 : RelayReplyTimeoutMs;
-					int remainMs = (int)(retryDeadline - DateTime.UtcNow).TotalMilliseconds;
+					attempts += round.Count;
+					// Гонка кандидатов раунда: keepOnTimeout всегда — если ответа нет и адресов больше нет,
+					// подключившееся соединение остаётся ждать сервер без таймаута; если адреса ещё есть,
+					// keepWaiting-соединение закрываем и пробуем следующие.
+					trickAtSend = TrickOrDefault(host, LocalNet);
+					relayTrick = trickAtSend;
+					DateTime roundStart = DateTime.UtcNow;
+					int replyWait = RelayReplyTimeoutMs;
+					int remainMs = (int)(retryDeadline - roundStart).TotalMilliseconds;
 					if (remainMs < 300)
 					{
 						remainMs = 300;
@@ -1418,72 +1524,115 @@ namespace Trickster
 					{
 						replyWait = remainMs;
 					}
-					remote.ReceiveTimeout = replyWait;
-					try
+					RelayRaceAttempt roundWinner = RelayRaceRound(round, buf, have, replyWait, retryDeadline, true, local);
+					if (roundWinner != null && !roundWinner.KeepWaiting)
 					{
-						firstN = rs.Read(firstBuf, 0, firstBuf.Length);
-					}
-					catch
-					{
-						firstN = 0;
-					}
-					if (firstN > 0)
-					{
+						// 2.31.18: нашли ответивший адрес — отложенный ранее keepWaiting-сокет закрываем
+						if (fallbackWinner != null)
+						{
+							RelayRaceClose(fallbackWinner);
+							fallbackWinner = null;
+						}
+						winnerAttempt = roundWinner;
+						long raceEnd = roundWinner.FirstTicks > 0 ? roundWinner.FirstTicks : DateTime.UtcNow.Ticks;
+						raceMs = (int)((raceEnd - roundStart.Ticks) / 10000);
+						raceCount = round.Count;
 						break;
 					}
+					// 2.31.18: keepWaiting-соединение этого раунда оставляем открытым как запасной вариант:
+					// если следующие адреса не ответят, используем его (медленный, но живой IP не теряем).
+					if (roundWinner != null)
+					{
+						if (fallbackWinner == null)
+						{
+							fallbackWinner = roundWinner;
+						}
+						else
+						{
+							RelayRaceClose(roundWinner);
+						}
+					}
+					// Ответа на ClientHello нет: узнать, есть ли ещё кандидаты (альтернативы могли ещё не загрузиться).
 					if (!alternatesLoaded)
 					{
 						alternatesLoaded = true;
-						candidates.AddRange(RelayAlternates(host, ip));
+						AddRelayCandidates(candidates, WaitRelayAlternates(altTask, retryDeadline));
 					}
-					if (ci < candidates.Count && attempts < 4 && DateTime.UtcNow < retryDeadline)
+					if (ci >= candidates.Count || attempts >= RelayRaceMaxAttempts)
 					{
-						// Сервер не ответил на ClientHello, а другой адрес есть — приём для хоста не сработал: просим движок
-						// сразу переключить его на следующий, не дожидаясь RST/ретрансмит, иначе релей платит таймаутом
-						// за каждую новую попытку. Только когда есть куда повторять: хост с одним IP мог просто не успеть
-						// ответить за RelayReplyTimeoutMs, его не штрафуем. RelayOn/Running — чтобы остановка релея
-						// (закрытие сокета) не считалась сбоем сервера.
-						lock (RelayFailLock)
+						// Больше адресов нет или лимит попыток исчерпан: лучшее из подключившихся keepWaiting-соединений
+						// остаётся открытым и ждёт сервер без таймаута (сервер может быть просто медленным).
+						RelayRaceAttempt last = fallbackWinner ?? roundWinner;
+						if (last != null)
 						{
-							// RelayOn/Running перепроверяем под замком: StopHotspotRelay мог погасить релей между проверкой и сюда.
-							if (RelayOn && Running && TrickOrDefault(host, LocalNet) == trickAtSend)
+							winnerAttempt = last;
+							keepWaiting = true;
+						}
+						break;
+					}
+					// Есть куда повторять, но общий дедлайн уже истёк: живое keepWaiting-соединение не закрываем.
+					if (DateTime.UtcNow >= retryDeadline)
+					{
+						RelayRaceAttempt last = fallbackWinner ?? roundWinner;
+						if (last != null)
+						{
+							winnerAttempt = last;
+							keepWaiting = true;
+						}
+						break;
+					}
+					// Есть куда повторять: переходим к следующим адресам; отложенный keepWaiting-сокет остаётся открытым до конца гонки.
+					Interlocked.Add(ref _relayRetries, round.Count);
+					LogRelayOnce(prefix + host + " (" + round[0] + ") не ответил на ClientHello — пробую другой адрес");
+				}
+				if (winnerAttempt == null && fallbackWinner != null)
+				{
+					// 2.31.18: раунд завершился без нового ответа, но раньше был живой keepWaiting-сокет — используем его
+					winnerAttempt = fallbackWinner;
+					keepWaiting = true;
+				}
+				if (winnerAttempt == null || keepWaiting)
+				{
+					// 2.31.19: все адреса и попытки исчерпаны, а ответа на ClientHello так и нет — просим движок
+					// переключить приём для хоста (один раз на соединение, под замком и только если приём не сменился с отправки)
+					lock (RelayFailLock)
+					{
+						if (RelayIsOn(local) && Running && TrickOrDefault(host, LocalNet) == trickAtSend)
+						{
+							try
 							{
-								try
-								{
-									Failover(host);
-								}
-								catch
-								{
-								}
+								Failover(host);
+							}
+							catch
+							{
 							}
 						}
-						LogRelayOnce("Трикстер: точка доступа — релей: " + host + " (" + cur + ") не ответил на ClientHello — пробую другой адрес");
-						lock (RelayClients)
-						{
-							RelayClients.Remove(remote);
-						}
-						try
-						{
-							remote.Close();
-						}
-						catch
-						{
-						}
-						remote = null;
-						rs = null;
-						Interlocked.Increment(ref _relayRetries);
-						continue;
 					}
-					// Больше кандидатов нет: не рвём соединение по таймауту первого байта — сервер может быть
-					// просто медленным. Снимаем таймаут и продолжаем качать, как в исходном поведении.
-					keepWaiting = true;
-					break;
 				}
-				if (remote == null || rs == null || (firstN <= 0 && !keepWaiting))
+				if (winnerAttempt == null)
 				{
+					// 2.31.18: ни один адрес не подключился — забываем кэш хоста, следующий запрос переспросит DNS
+					RelayForgetHost(host);
 					return;
 				}
-				if (!RelayOn)
+				remote = winnerAttempt.Tcp;
+				rs = winnerAttempt.Stream;
+				used = winnerAttempt.Ip;
+				firstBuf = winnerAttempt.FirstBuf;
+				firstN = winnerAttempt.FirstN;
+				if (winnerAttempt.LocalPort > 0)
+				{
+					relayLocalPort = winnerAttempt.LocalPort;
+					// 2.31.19: порт кандидата уже отмечен при подключении (RelayRaceRun); отметка переходит к relayLocalPort
+					if (Interlocked.Exchange(ref winnerAttempt.PortMarked, 0) == 0)
+					{
+						RelayMarkLocalPort(relayLocalPort);
+					}
+				}
+				conn.Ip = used.ToString();
+				conn.ConnectMs = (winnerAttempt.ConnectTicks - conn.StartTicks) / 10000;
+				conn.HelloTicks = winnerAttempt.HelloTicks;
+				if (!RelayIsOn(local) || remote == null || rs == null || (firstN <= 0 && !keepWaiting))
 				{
 					return;
 				}
@@ -1494,11 +1643,12 @@ namespace Trickster
 				remote.ReceiveTimeout = 0;
 				remote.SendTimeout = 0;
 				Interlocked.Increment(ref _relayConnected);
-				lock (RelayClients)
+				RelayLiveAdd(conn);
+				LogRelayOnce(prefix + host + " → " + (used != null ? used.ToString() : "?"));
+				if (raceCount > 1 && firstN > 0)
 				{
-					RelayLive.Add(conn);
+					LogRelayOnce((local ? "lrace|" : "race|") + host + "|" + used, prefix + host + " → " + used + " (гонка " + raceCount + " кандидатов, победил за " + raceMs + " мс)");
 				}
-				LogRelayOnce("Трикстер: точка доступа — релей: " + host + " → " + (used != null ? used.ToString() : "?"));
 				if (firstN > 0 && used != null)
 				{
 					lock (RelayHosts)
@@ -1545,16 +1695,27 @@ namespace Trickster
 			}
 			finally
 			{
-				lock (RelayClients)
+				RelayLiveRemove(conn);
+				if (job.RedirKey != 0L)
 				{
-					RelayLive.Remove(conn);
-					RelayClients.Remove(client);
+					LocalRelayReleaseRedir(job.RedirKey, job.RedirToken);
+				}
+				lock (pool)
+				{
+					pool.Remove(client);
 					if (remote != null)
 					{
-						RelayClients.Remove(remote);
+						pool.Remove(remote);
 					}
 				}
-				Interlocked.Decrement(ref _relayActive);
+				if (local)
+				{
+					Interlocked.Decrement(ref _localRelayActive);
+				}
+				else
+				{
+					Interlocked.Decrement(ref _relayActive);
+				}
 				try
 				{
 					if (conn.Host != null)
@@ -1572,6 +1733,20 @@ namespace Trickster
 						{
 							xfer = ", качало " + xferMs + " мс (" + (toC * 1000L / xferMs / 1024L) + " КБ/с)";
 						}
+						// 2.31.10: пассивный исход релея для рейтинга приёмов (успех — сервер ответил и байты дошли до клиента)
+						if (relayTrick >= 0)
+						{
+							try
+							{
+								bool relOk = toC > 0;
+								double relTtfb = (relOk && ttfb >= 0) ? (double)ttfb : 0.0;
+								double relBps = (relOk && xferMs >= 50) ? (toC * 1000.0 / xferMs) : 0.0;
+								StrategyMetrics.NoteOutcome(LocalNet ?? "", conn.Host, relayTrick, relOk, relTtfb, relBps, relOk ? (double)total : 0.0);
+							}
+							catch
+							{
+							}
+						}
 						if (ttfb >= 0)
 						{
 							Interlocked.Add(ref _relayTtfbSum, ttfb);
@@ -1579,7 +1754,7 @@ namespace Trickster
 						}
 						if (Log != null)
 						{
-							Log("Трикстер: точка доступа — релей: итог " + conn.Host + " (" + conn.Ip + ") — connect " + conn.ConnectMs + " мс, ответ " + ttfb + " мс, клиенту " + (toC / 1024) + " КБ, от клиента " + (fromC / 1024) + " КБ, " + total + " мс" + xfer);
+							Log(prefix + "итог " + conn.Host + " (" + conn.Ip + ") — connect " + conn.ConnectMs + " мс, ответ " + ttfb + " мс, клиенту " + (toC / 1024) + " КБ, от клиента " + (fromC / 1024) + " КБ, " + total + " мс" + xfer);
 						}
 					}
 				}
@@ -1603,9 +1778,464 @@ namespace Trickster
 				catch
 				{
 				}
+				RelayDropLocalPort(ref relayLocalPort);
 			}
 		}
 
+		// 2.31.14: локальное соединение этого ПК не к цели (или без SNI) — просто пробрасываем байты
+		// к исходному адресу, который приложение и просило (до TCP-редиректа).
+		private static void RelayLocalPassThrough(TcpClient client, NetworkStream cs, byte[] buf, int have, string prefix, RelayConn conn, uint origIp, ref TcpClient remote, ref int relayLocalPort)
+		{
+			try
+			{
+				IPAddress ip = new IPAddress(new byte[] { (byte)(origIp >> 24), (byte)(origIp >> 16), (byte)(origIp >> 8), (byte)origIp });
+				TcpClient t = new TcpClient();
+				t.NoDelay = true;
+				t.SendTimeout = 8000;
+				EnableRelayKeepAlive(t);
+				remote = t;
+				conn.Ip = ip.ToString();
+				RelayLiveAdd(conn);
+				LogRelayOnce(prefix + "напрямую " + conn.Host + " (" + ip + ") — не цель, без обхода");
+				// 2.31.18: не блокируем поток релея на 5 с — ждём connect короткими шагами и следим за остановкой локального релея
+				System.Threading.Tasks.Task connectTask = t.ConnectAsync(ip, RelayPort);
+				DateTime ptDeadline = DateTime.UtcNow.AddSeconds(5);
+				bool connected = false;
+				while (DateTime.UtcNow < ptDeadline)
+				{
+					if (!RelayIsOn(true) || !Running)
+					{
+						return;
+					}
+					if (connectTask.Wait(150))
+					{
+						connected = true;
+						break;
+					}
+				}
+				if (!connected)
+				{
+					return;
+				}
+				try
+				{
+					int ptPort = ((IPEndPoint)t.Client.LocalEndPoint).Port;
+					if (ptPort > 0)
+					{
+						relayLocalPort = ptPort;
+						RelayMarkLocalPort(ptPort);
+					}
+				}
+				catch
+				{
+				}
+				NetworkStream rs = t.GetStream();
+				rs.Write(buf, 0, have);
+				conn.HelloTicks = DateTime.UtcNow.Ticks;
+				Thread up = new Thread(new ThreadStart(delegate
+				{
+					RelayPump(cs, rs, client, t, conn, false);
+				}));
+				up.IsBackground = true;
+				up.Start();
+				RelayPump(rs, cs, t, client, conn, true);
+				try
+				{
+					up.Join(5000);
+				}
+				catch
+				{
+				}
+			}
+			catch
+			{
+			}
+		}
+
+		// 2.31.11: одна попытка гонки IP в релее (connect → ClientHello → первый байт сервера).
+		private sealed class RelayRaceAttempt
+		{
+			public IPAddress Ip;
+			public TcpClient Tcp;
+			public NetworkStream Stream;
+			public byte[] Hello;
+			public int HelloLen;
+			public int ReplyWait;
+			public DateTime RetryDeadline;
+			public bool KeepOnTimeout;
+			public bool Local;
+			public byte[] FirstBuf;
+			public int FirstN;
+			public long ConnectTicks;
+			public long HelloTicks;
+			public int LocalPort;
+			public int PortMarked;
+			public volatile bool TimedOut;
+			public long FirstTicks;
+			public bool KeepWaiting;
+			public volatile bool Cancelled;
+			public System.Threading.Tasks.Task Task;
+		}
+
+		// Один раунд гонки: все кандидаты раунда подключаются одновременно. Побеждает первый, кто прислал байты
+		// после ClientHello; проигравшие закрываются. keepOnTimeout: если ответа нет ни у кого, оставить открытым
+		// последнее подключившееся соединение (KeepWaiting = true) — сервер может просто ответить позже.
+		private static RelayRaceAttempt RelayRaceRound(List<IPAddress> round, byte[] hello, int helloLen, int replyWaitMs, DateTime deadline, bool keepOnTimeout, bool local)
+		{
+			if (round == null || round.Count == 0)
+			{
+				return null;
+			}
+			List<RelayRaceAttempt> attempts = new List<RelayRaceAttempt>();
+			foreach (IPAddress cand in round)
+			{
+				RelayRaceAttempt at = new RelayRaceAttempt();
+				at.Ip = cand;
+				at.Hello = hello;
+				at.HelloLen = helloLen;
+				at.ReplyWait = replyWaitMs;
+				at.RetryDeadline = deadline;
+				at.KeepOnTimeout = keepOnTimeout;
+				at.Local = local;
+				at.Task = System.Threading.Tasks.Task.Factory.StartNew(delegate
+				{
+					RelayRaceRun(at);
+				}, System.Threading.Tasks.TaskCreationOptions.LongRunning);
+				attempts.Add(at);
+			}
+			RelayRaceAttempt winner = null;
+			List<RelayRaceAttempt> pending = new List<RelayRaceAttempt>(attempts);
+			while (pending.Count > 0)
+			{
+				System.Threading.Tasks.Task[] tasks = new System.Threading.Tasks.Task[pending.Count];
+				for (int i = 0; i < pending.Count; i++)
+				{
+					tasks[i] = pending[i].Task;
+				}
+				int left = (int)(deadline - DateTime.UtcNow).TotalMilliseconds;
+				if (left <= 0)
+				{
+					break;
+				}
+				int idx;
+				try
+				{
+					idx = System.Threading.Tasks.Task.WaitAny(tasks, left);
+				}
+				catch
+				{
+					idx = -1;
+				}
+				if (idx < 0)
+				{
+					break;
+				}
+				RelayRaceAttempt done = pending[idx];
+				pending.RemoveAt(idx);
+				if (done.FirstN > 0)
+				{
+					winner = done;
+					break;
+				}
+			}
+			if (winner == null && keepOnTimeout)
+			{
+				// 2.31.19: не закрываем остальные подключившиеся, но молчащие сокеты сразу: пока позволяет время
+				// (ещё один интервал replyWait, не дальше дедлайна), опрашиваем их и берём тот, что ответил первым —
+				// медленный адрес может ответить позже таймаута чтения, а быстрый молчун — не ответить вовсе.
+				List<RelayRaceAttempt> fallbacks = new List<RelayRaceAttempt>();
+				foreach (RelayRaceAttempt a in attempts)
+				{
+					if (a.TimedOut && a.Tcp != null && a.Stream != null)
+					{
+						fallbacks.Add(a);
+					}
+				}
+				DateTime pollEnd = DateTime.UtcNow.AddMilliseconds(replyWaitMs);
+				if (pollEnd > deadline)
+				{
+					pollEnd = deadline;
+				}
+				while (winner == null && fallbacks.Count > 0 && DateTime.UtcNow < pollEnd)
+				{
+					for (int i = fallbacks.Count - 1; i >= 0; i--)
+					{
+						RelayRaceAttempt a = fallbacks[i];
+						bool avail;
+						try
+						{
+							avail = a.Tcp.Client != null && a.Tcp.Client.Available > 0;
+						}
+						catch
+						{
+							avail = false;
+						}
+						if (!avail)
+						{
+							continue;
+						}
+						try
+						{
+							byte[] fb = a.FirstBuf;
+							if (fb == null)
+							{
+								fb = new byte[16384];
+								a.FirstBuf = fb;
+							}
+							int n = a.Stream.Read(fb, 0, fb.Length);
+							if (n > 0)
+							{
+								a.FirstN = n;
+								a.FirstTicks = DateTime.UtcNow.Ticks;
+								winner = a;
+								break;
+							}
+						}
+						catch
+						{
+						}
+						fallbacks.RemoveAt(i);
+					}
+					if (winner == null)
+					{
+						System.Threading.Thread.Sleep(15);
+					}
+				}
+				if (winner == null && fallbacks.Count > 0)
+				{
+					// никто не ответил и за дополнительный интервал — оставляем самое быстрое подключившееся
+					// соединение ждать сервер без таймаута (оно может ответить позже)
+					RelayRaceAttempt best = null;
+					foreach (RelayRaceAttempt a in fallbacks)
+					{
+						if (best == null || (a.ConnectTicks > 0 && (best.ConnectTicks == 0 || a.ConnectTicks < best.ConnectTicks)))
+						{
+							best = a;
+						}
+					}
+					if (best != null)
+					{
+						winner = best;
+						winner.KeepWaiting = true;
+					}
+				}
+			}
+				foreach (RelayRaceAttempt a in attempts)
+				{
+					if (a != winner)
+					{
+						RelayRaceClose(a);
+					}
+				}
+				return winner;
+			}
+
+		private static void RelayRaceRun(RelayRaceAttempt at)
+		{
+			bool keep = false;
+			try
+			{
+				if (at.Cancelled)
+				{
+					return;
+				}
+				TcpClient tcp = new TcpClient();
+				at.Tcp = tcp;
+				tcp.NoDelay = true;
+				tcp.SendTimeout = 8000;
+				EnableRelayKeepAlive(tcp);
+				// В список — ДО подключения: иначе Stop/закрытие релея не закроет сокет,
+				// пока ConnectAsync висит на SYN-ретрансмитах. Проверка RelayOn — под тем же
+				// замком, что и снимок/очистка списка в StopHotspotRelay.
+				List<TcpClient> pool = RelayPool(at.Local);
+				lock (pool)
+				{
+					if (!RelayIsOn(at.Local) || at.Cancelled)
+					{
+						try
+						{
+							tcp.Close();
+						}
+						catch
+						{
+						}
+						return;
+					}
+					pool.Add(tcp);
+				}
+				int port = RelayPortForTest > 0 ? RelayPortForTest : RelayPort;
+				System.Threading.Tasks.Task connectTask = tcp.ConnectAsync(at.Ip, port);
+				int connectWait = (int)(at.RetryDeadline - DateTime.UtcNow).TotalMilliseconds;
+				if (connectWait > 6000)
+				{
+					connectWait = 6000;
+				}
+				if (connectWait < 500)
+				{
+					connectWait = 500;
+				}
+				bool connected = false;
+				try
+				{
+					connected = connectTask.Wait(connectWait);
+					if (!connected)
+					{
+						connectTask.ContinueWith(delegate(System.Threading.Tasks.Task tt) { Exception ignored = tt.Exception; });
+					}
+				}
+				catch
+				{
+					connected = false;
+				}
+				if (!connected || at.Cancelled)
+				{
+					return;
+				}
+				at.ConnectTicks = DateTime.UtcNow.Ticks;
+				NetworkStream stream = tcp.GetStream();
+				at.Stream = stream;
+				try
+				{
+					IPEndPoint lep = tcp.Client.LocalEndPoint as IPEndPoint;
+					if (lep != null && lep.Port > 0)
+					{
+						at.LocalPort = lep.Port;
+						// 2.31.19: отмечаем порт кандидата до отправки ClientHello, чтобы поток релея не считался
+						// потоком приложения (метрики/детекторы), пока идёт гонка
+						RelayMarkLocalPort(at.LocalPort);
+						at.PortMarked = 1;
+					}
+				}
+				catch
+				{
+				}
+				try
+				{
+					stream.Write(at.Hello, 0, at.HelloLen);
+				}
+				catch
+				{
+					return;
+				}
+				at.HelloTicks = DateTime.UtcNow.Ticks;
+				tcp.ReceiveTimeout = at.ReplyWait;
+				byte[] fb = new byte[16384];
+				at.FirstBuf = fb;
+				int n = 0;
+				bool readTimeout = false;
+				try
+				{
+					n = stream.Read(fb, 0, fb.Length);
+				}
+				catch (System.IO.IOException ex)
+				{
+					// Таймаут чтения — сервер подключился, но молчит; RST/обрыв сюда не подходят.
+					SocketException se = ex.InnerException as SocketException;
+					readTimeout = se == null || se.SocketErrorCode == SocketError.TimedOut;
+				}
+				catch
+				{
+				}
+				if (at.Cancelled)
+				{
+					return;
+				}
+				if (n > 0)
+				{
+					at.FirstN = n;
+					at.FirstTicks = DateTime.UtcNow.Ticks;
+					keep = true;
+					return;
+				}
+				if (readTimeout && at.KeepOnTimeout)
+				{
+					at.TimedOut = true;
+					keep = true;
+				}
+			}
+			catch
+			{
+			}
+			finally
+			{
+				if (!keep)
+				{
+					if (Interlocked.Exchange(ref at.PortMarked, 0) == 1)
+					{
+						RelayUnmarkLocalPort(at.LocalPort);
+					}
+					// Неудачная или отменённая попытка сама убирает за собой сокет.
+					try
+					{
+						TcpClient t = at.Tcp;
+						if (t != null)
+						{
+							lock (RelayPool(at.Local))
+							{
+								RelayPool(at.Local).Remove(t);
+							}
+							t.Close();
+						}
+					}
+					catch
+					{
+					}
+				}
+			}
+		}
+
+		// Закрывает попытку, которая не стала победителем (в т.ч. ещё висящую в connect/чтении), и ждёт её поток.
+		private static void RelayRaceClose(RelayRaceAttempt at)
+		{
+			if (at == null)
+			{
+				return;
+			}
+			at.Cancelled = true;
+			try
+			{
+				TcpClient t = at.Tcp;
+				if (t != null)
+				{
+					t.Close();
+				}
+			}
+			catch
+			{
+			}
+			try
+			{
+				if (at.Task != null)
+				{
+					// 2.31.18: не ждём поток 2.5 с — сокет уже закрыт, поток завершится сам; ждём коротко и закрываем повторно.
+					at.Task.Wait(200);
+				}
+			}
+			catch
+			{
+			}
+			// Поток мог создать сокет уже после первого Close — закрываем ещё раз и убираем из списка.
+			try
+			{
+				TcpClient t2 = at.Tcp;
+				if (t2 != null)
+				{
+					lock (RelayPool(at.Local))
+					{
+						RelayPool(at.Local).Remove(t2);
+					}
+					t2.Close();
+				}
+			}
+			catch
+			{
+			}
+			// 2.31.19: если поток попытки не успел снять отметку порта (не завершился за 200 мс) — снимаем здесь
+			if (Interlocked.Exchange(ref at.PortMarked, 0) == 1)
+			{
+				RelayUnmarkLocalPort(at.LocalPort);
+			}
+		}
 		private static void RelayPump(NetworkStream from, NetworkStream to, TcpClient fromClient, TcpClient toClient, RelayConn conn, bool fromServer)
 		{
 			try
@@ -1666,6 +2296,13 @@ namespace Trickster
 
 		private static void LogRelayOnce(string text)
 		{
+			LogRelayOnce(text, text);
+		}
+
+		// 2.31.11: ключ дедупликации отдельно от текста — чтобы строка с меняющимися числами (мс гонки)
+		// попадала в журнал один раз на ключ.
+		private static void LogRelayOnce(string key, string text)
+		{
 			if (Log == null)
 			{
 				return;
@@ -1676,7 +2313,7 @@ namespace Trickster
 				{
 					RelayLogged.Clear();
 				}
-				if (!RelayLogged.Add(text))
+				if (!RelayLogged.Add(key))
 				{
 					return;
 				}
@@ -1710,44 +2347,66 @@ namespace Trickster
 
 		private const int RelayReplyTimeoutMs = 800;
 
+		// 2.31.11: максимум кандидатов в одном раунде гонки IP.
+		private const int RelayRaceMax = 3;
+		// Общий лимит попыток за одно соединение (раньше было 4 последовательных; теперь раунды по 3 — два раунда).
+		private const int RelayRaceMaxAttempts = 6;
+
+		// 2.31.11: кэш альтернативных адресов хоста, секунды.
+		private const int RelayAltTtlSec = 300;
+
+		private const int RelayAltCacheMax = 256;
+
+		// 2.31.11: порт для самотеста гонки (0 — боевой 443).
+		internal static int RelayPortForTest;
+
+		// 2.31.11: число сокетов в списке релея — для самотеста гонки (не должно течь).
+		internal static int RelayClientsForTest
+		{
+			get
+			{
+				lock (RelayClients)
+				{
+					return RelayClients.Count;
+				}
+			}
+		}
+
 		private static List<IPAddress> RelayResolveAll(string host)
 		{
 			List<IPAddress> list = new List<IPAddress>();
-			try
+			IPAddress[] addrs = ResolveHostDirect(host, 4000);
+			if (addrs != null)
 			{
-				System.Threading.Tasks.Task<IPAddress[]> task = Dns.GetHostAddressesAsync(host);
-				if (!task.Wait(4000))
+				foreach (IPAddress a in addrs)
 				{
-					task.ContinueWith(delegate(System.Threading.Tasks.Task<IPAddress[]> tt) { Exception ignored = tt.Exception; });
-					return list;
-				}
-				foreach (IPAddress a in task.Result)
-				{
-					if (a.AddressFamily == AddressFamily.InterNetwork && !list.Contains(a))
+					if (RelayUsableIp(a) && !list.Contains(a))
 					{
 						list.Add(a);
 					}
 				}
 			}
-			catch
-			{
-			}
 			return list;
 		}
 
-		// Альтернативные адреса для повторной попытки, если основной IP молчит после ClientHello.
-		// *.googlevideo.com: сертификат общий wildcard (CN=*.googlevideo.com), поэтому подходит
-		// любой узел googlevideo — берём адреса redirector.googlevideo.com.
-		private static List<IPAddress> RelayAlternates(string host, IPAddress primary)
+		// Адрес, к которому релею есть смысл подключаться: IPv4, не loopback и не 0.0.0.0.
+		// Loopback в ответе — признак того, что резолв перехватил собственный DNS-фильтр локального релея.
+		internal static bool RelayUsableIp(IPAddress a)
+		{
+			return a != null && a.AddressFamily == AddressFamily.InterNetwork && !IPAddress.IsLoopback(a) && !a.Equals(IPAddress.Any);
+		}
+
+		// Альтернативные адреса хоста (полный список, включая основной IP): для *.googlevideo.com первыми идут
+		// адреса redirector.googlevideo.com — сертификат общий wildcard (CN=*.googlevideo.com), поэтому подходит
+		// любой узел googlevideo; остальные A-записи имени часто лежат в заблокированной подсети.
+		private static List<IPAddress> RelayAlternatesResolve(string host)
 		{
 			List<IPAddress> list = new List<IPAddress>();
-			// Для *.googlevideo.com адреса redirector.googlevideo.com — первыми: остальные A-записи
-			// имени часто лежат в заблокированной подсети, а лимит попыток невелик.
 			if (host.EndsWith(".googlevideo.com", StringComparison.OrdinalIgnoreCase))
 			{
 				foreach (IPAddress a in RelayResolveAll("redirector.googlevideo.com"))
 				{
-					if (!a.Equals(primary) && !list.Contains(a))
+					if (!list.Contains(a))
 					{
 						list.Add(a);
 					}
@@ -1755,7 +2414,7 @@ namespace Trickster
 			}
 			foreach (IPAddress a in RelayResolveAll(host))
 			{
-				if (!a.Equals(primary) && !list.Contains(a))
+				if (!list.Contains(a))
 				{
 					list.Add(a);
 				}
@@ -1763,6 +2422,109 @@ namespace Trickster
 			return list;
 		}
 
+		private static void AddRelayCandidates(List<IPAddress> candidates, List<IPAddress> more)
+		{
+			if (more == null)
+			{
+				return;
+			}
+			foreach (IPAddress a in more)
+			{
+				if (a != null && !candidates.Contains(a))
+				{
+					candidates.Add(a);
+				}
+			}
+		}
+
+		private static List<IPAddress> WaitRelayAlternates(System.Threading.Tasks.Task<List<IPAddress>> altTask, DateTime retryDeadline)
+		{
+			if (altTask == null)
+			{
+				return null;
+			}
+			try
+			{
+				int wait = (int)(retryDeadline - DateTime.UtcNow).TotalMilliseconds;
+				if (wait > 4000)
+				{
+					wait = 4000;
+				}
+				if (wait < 1)
+				{
+					return null;
+				}
+				if (altTask.Wait(wait))
+				{
+					return altTask.Result;
+				}
+			}
+			catch
+			{
+			}
+			return null;
+		}
+
+		private static List<IPAddress> RelayAlternatesCached(string host)
+		{
+			lock (RelayAltCache)
+			{
+				RelayAltEntry e;
+				if (RelayAltCache.TryGetValue(host, out e) && (DateTime.UtcNow - e.At).TotalSeconds < (double)RelayAltTtlSec)
+				{
+					return new List<IPAddress>(e.Ips);
+				}
+			}
+			return null;
+		}
+
+		private static void RelayAlternatesStore(string host, List<IPAddress> list)
+		{
+			if (list == null || list.Count == 0)
+			{
+				return;
+			}
+			lock (RelayAltCache)
+			{
+				if (RelayAltCache.Count >= RelayAltCacheMax)
+				{
+					DateTime now = DateTime.UtcNow;
+					List<string> stale = new List<string>();
+					foreach (KeyValuePair<string, RelayAltEntry> kv in RelayAltCache)
+					{
+						if ((now - kv.Value.At).TotalSeconds >= (double)RelayAltTtlSec)
+						{
+							stale.Add(kv.Key);
+						}
+					}
+					foreach (string k in stale)
+					{
+						RelayAltCache.Remove(k);
+					}
+					if (RelayAltCache.Count >= RelayAltCacheMax)
+					{
+						RelayAltCache.Clear();
+					}
+				}
+				RelayAltEntry e = new RelayAltEntry();
+				e.Ips = new List<IPAddress>(list);
+				e.At = DateTime.UtcNow;
+				RelayAltCache[host] = e;
+			}
+		}
+		// 2.31.18: все кандидаты не подключились — забываем кэш адресов хоста, следующий запрос переспросит DNS.
+		private static void RelayForgetHost(string host)
+		{
+			if (host == null) return;
+			lock (RelayHosts)
+			{
+				RelayHosts.Remove(host);
+			}
+			lock (RelayAltCache)
+			{
+				RelayAltCache.Remove(host);
+			}
+		}
 		private static IPAddress RelayResolve(string host)
 		{
 			lock (RelayHosts)
@@ -1774,29 +2536,19 @@ namespace Trickster
 				}
 			}
 			IPAddress result = null;
-			try
+			// 2.31.13: при включённом локальном релее обычный резолв перехватывался бы собственным DNS-фильтром
+			// и получал бы 127.0.0.1 — ResolveHostDirect в этом случае спрашивает DNS сам с помеченного порта.
+			IPAddress[] addrs = ResolveHostDirect(host, 4000);
+			if (addrs != null)
 			{
-				// Асинхронный резолв с общим таймаутом: синхронный Dns.GetHostAddresses мог
-				// задержать воркер после остановки релея на десятки секунд.
-				System.Threading.Tasks.Task<IPAddress[]> task = Dns.GetHostAddressesAsync(host);
-				if (!task.Wait(4000))
-				{
-					task.ContinueWith(delegate(System.Threading.Tasks.Task<IPAddress[]> tt) { Exception ignored = tt.Exception; });
-					return null;
-				}
-				IPAddress[] addrs = task.Result;
 				foreach (IPAddress a in addrs)
 				{
-					if (a.AddressFamily == AddressFamily.InterNetwork)
+					if (RelayUsableIp(a))
 					{
 						result = a;
 						break;
 					}
 				}
-			}
-			catch
-			{
-				result = null;
 			}
 			if (result == null)
 			{

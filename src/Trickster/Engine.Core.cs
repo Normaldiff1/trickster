@@ -118,8 +118,6 @@ namespace Trickster
 
 		private static int _runId;
 
-		private static readonly object SaveSync = new object();
-
 		private static string _lastHistRow = "";
 
 		private static Thread _thread;
@@ -142,17 +140,19 @@ namespace Trickster
 
 		internal static readonly string DataDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "Trickster");
 
-		internal static string StoreDirOverride;
-
-		private static readonly Dictionary<string, int> TrickByHost = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-		private static readonly Dictionary<string, DateTime> TrickStamp = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
-
-		private static readonly Dictionary<string, int> TrickByNet = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-		private static readonly Dictionary<string, int> TrickByNetHost = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
-
-		private static readonly HashSet<string> NetHostKnown = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+		/// <summary>Единый каталог состояния (StrategyState.DirOverride): сюда смотрят и свои
+		/// стратегии, и приёмы, и кандидаты; StoreDir ниже — он же.</summary>
+		internal static string StoreDirOverride
+		{
+			get
+			{
+				return StrategyState.DirOverride;
+			}
+			set
+			{
+				StrategyState.DirOverride = value;
+			}
+		}
 
 		private static readonly Random Rnd = new Random();
 
@@ -187,7 +187,7 @@ namespace Trickster
 		{
 			get
 			{
-				return StoreDirOverride ?? DataDir;
+				return StrategyState.DirOverride ?? DataDir;
 			}
 		}
 
@@ -268,13 +268,12 @@ namespace Trickster
 			}
 			_targets = targets ?? new string[0];
 			_defaultTtl = defaultTtl;
-			CustomStrategies.Reload();
-			LoadTricks();
+			StrategyState.FlushAndLoad();
+			StrategyState.MigrateLegacy();
+			StrategyState.ClearSession();
 			lock (Sync)
 			{
 				ChSeen.Clear();
-				FailHosts.Clear();
-				FakeFailAt.Clear();
 				SynDataFlows.Clear();
 			}
 			int num = ClearOffRecords();
@@ -286,11 +285,7 @@ namespace Trickster
 			LastFailure = "";
 			try
 			{
-				int num2;
-				lock (Sync)
-				{
-					num2 = TrickByHost.Count + TrickByNet.Count + TrickByNetHost.Count;
-				}
+				int num2 = StrategyState.CountTricks();
 				if (Log != null && num2 > 0)
 				{
 					Log("Трикстер: помню выбранные приёмы для " + num2 + " целей");
@@ -342,7 +337,10 @@ namespace Trickster
 			}
 			try
 			{
-				_handle = WinDivertOpen("outbound and tcp and (tcp.PayloadLength > 0 or (tcp.Syn and not tcp.Ack)) and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 2053 or tcp.DstPort == 2083 or tcp.DstPort == 2087 or tcp.DstPort == 2096 or tcp.DstPort == 4443 or tcp.DstPort == 8443 or tcp.DstPort == 9443) and not loopback", 0, 0, 0uL);
+				// 2.31.14: приоритет 1 — основной Loop получает исходящие пакеты раньше TCP-редиректа локального
+				// релея (приоритет 0). Перенаправляемый пакет Loop возвращает в WinDivert (Send), и он достаётся
+				// редиректу; пакеты, которые редирект не берёт, он переотправляет дальше без изменений.
+				_handle = WinDivertOpen("outbound and tcp and (tcp.PayloadLength > 0 or (tcp.Syn and not tcp.Ack)) and (tcp.DstPort == 80 or tcp.DstPort == 443 or tcp.DstPort == 2053 or tcp.DstPort == 2083 or tcp.DstPort == 2087 or tcp.DstPort == 2096 or tcp.DstPort == 4443 or tcp.DstPort == 8443 or tcp.DstPort == 9443) and not loopback", 0, 1, 0uL);
 				if (_handle == IntPtr.Zero || _handle == new IntPtr(-1))
 				{
 					int lastWin32Error = Marshal.GetLastWin32Error();
@@ -397,6 +395,13 @@ namespace Trickster
 					Log("Трикстер: точка доступа — релей не запустился: " + (_relayLastError ?? "причина неизвестна"));
 				}
 				StartRelayWatch();
+			}
+			if (LocalRelayEnabled)
+			{
+				if (!StartLocalRelay() && Log != null)
+				{
+					Log("Трикстер: локальный релей не запустился: " + (_localRelayLastError ?? "причина неизвестна"));
+				}
 			}
 			int runId = Interlocked.Increment(ref _runId);
 			_prefetchThread = new Thread(() =>
@@ -628,8 +633,10 @@ namespace Trickster
 				RstAt.Clear();
 				HandledHosts.Clear();
 				HandledAt.Clear();
+				HandledTrick.Clear();
 				RstSuppCount.Clear();
 				VoiceFlowHosts.Clear();
+				StreamReset();
 			}
 			Interlocked.Exchange(ref _rstSuppressed, 0L);
 			Interlocked.Exchange(ref _rstSendFails, 0L);
@@ -697,12 +704,11 @@ namespace Trickster
 				RespLast.Clear();
 				StallCount.Clear();
 				StallAt.Clear();
-				RespHead.Clear();
-				RespWant.Clear();
+				StreamReset();
 			}
 			try
 			{
-				_respHandle = WinDivertOpen("inbound and tcp.PayloadLength > 0 and not loopback and (tcp.SrcPort == 443 or tcp.SrcPort == 80 or tcp.SrcPort == 2053 or tcp.SrcPort == 2083 or tcp.SrcPort == 2087 or tcp.SrcPort == 2096 or tcp.SrcPort == 4443 or tcp.SrcPort == 8443 or tcp.SrcPort == 9443)", 0, 0, 5uL);
+				_respHandle = WinDivertOpen("inbound and (tcp.PayloadLength > 0 or tcp.Fin) and not loopback and (tcp.SrcPort == 443 or tcp.SrcPort == 80 or tcp.SrcPort == 2053 or tcp.SrcPort == 2083 or tcp.SrcPort == 2087 or tcp.SrcPort == 2096 or tcp.SrcPort == 4443 or tcp.SrcPort == 8443 or tcp.SrcPort == 9443)", 0, 0, 5uL);
 				if (_respHandle != IntPtr.Zero && _respHandle != new IntPtr(-1))
 				{
 					_respThread = new Thread(RespLoop);
@@ -729,6 +735,36 @@ namespace Trickster
 			{
 				_respHandle = IntPtr.Zero;
 			}
+			// Этап 4 (2.31.8): отдельный наблюдатель ACK-пакетов сервера (без данных) — быстрый сигнал отказа.
+			// Не открылся — движок работает как раньше, подтверждение по потоку и RST-наблюдатель остаются.
+			try
+			{
+				_ackHandle = WinDivertOpen("inbound and tcp.Ack and tcp.PayloadLength == 0 and not tcp.Syn and not tcp.Fin and not tcp.Rst and not loopback and (tcp.SrcPort == 443 or tcp.SrcPort == 80 or tcp.SrcPort == 2053 or tcp.SrcPort == 2083 or tcp.SrcPort == 2087 or tcp.SrcPort == 2096 or tcp.SrcPort == 4443 or tcp.SrcPort == 8443 or tcp.SrcPort == 9443)", 0, 0, 5uL);
+				if (_ackHandle != IntPtr.Zero && _ackHandle != new IntPtr(-1))
+				{
+					// доступность выставляем до старта потока: если AckLoop выйдет сразу (ошибка recv/закрытие
+					// хендла), его finally сбросит флаг и не будет перезаписан обратно в true
+					AckWatchAvailable = true;
+					_ackThread = new Thread(AckLoop);
+					_ackThread.IsBackground = true;
+					_ackThread.Start();
+				}
+				else
+				{
+					_ackHandle = IntPtr.Zero;
+					AckWatchAvailable = false;
+					LastError = "наблюдатель ACK не открылся: код " + Marshal.GetLastWin32Error();
+					if (Log != null)
+					{
+						Log("Трикстер: " + LastError);
+					}
+				}
+			}
+			catch
+			{
+				_ackHandle = IntPtr.Zero;
+				AckWatchAvailable = false;
+			}
 			return true;
 		}
 
@@ -748,7 +784,7 @@ namespace Trickster
 				stringBuilder.AppendLine("IPv6-пакетов пропущено без вмешательства: " + Interlocked.Read(ref _ipv6Seen));
 				stringBuilder.AppendLine("своих стратегий: " + CustomStrategies.Count + ", кандидатов фонового обучения: " + ShadowLearn.Count());
 				stringBuilder.AppendLine("RST: связано " + Interlocked.Read(ref _diagMatchedRst) + ", подавлено " + RstSuppressedCount + ", ошибок возврата " + RstSendFailures + (_rstDropMode ? " (режим подавления включён)" : (RstObserverOpen ? " (режим наблюдения)" : " (наблюдатель RST закрыт)")));
-				stringBuilder.AppendLine("пассивные сигналы (не диагноз причины блокировки): целевых потоков, помеченных обработанными " + Interlocked.Read(ref _diagHandledStreams) + ", ClientHello " + Interlocked.Read(ref _diagClientHelloSeen) + ", повторы ClientHello " + Interlocked.Read(ref _diagClientHelloRetries) + ", связанных RST " + Interlocked.Read(ref _diagMatchedRst) + ", входящих TCP-пакетов с данными " + Interlocked.Read(ref _diagInboundTcpPayload) + ", HTTP-пауз " + Interlocked.Read(ref _diagHttpStalls));
+				stringBuilder.AppendLine("пассивные сигналы (не диагноз причины блокировки): целевых потоков, помеченных обработанными " + Interlocked.Read(ref _diagHandledStreams) + ", ClientHello " + Interlocked.Read(ref _diagClientHelloSeen) + ", повторы ClientHello " + Interlocked.Read(ref _diagClientHelloRetries) + ", связанных RST " + Interlocked.Read(ref _diagMatchedRst) + ", входящих TCP-пакетов с данными " + Interlocked.Read(ref _diagInboundTcpPayload) + ", HTTP-пауз " + Interlocked.Read(ref _diagHttpStalls) + ", поток подтверждён " + DiagStreamOk + ", встал " + DiagStreamStalled + ", закрыт без подтверждения " + DiagStreamShort);
 				stringBuilder.AppendLine("по этим счётчикам нельзя установить блокировку по IP или SNI; отсутствие входящих данных само по себе не доказывает дроп");
 				stringBuilder.AppendLine("отказов движка (приём не подошёл): " + HardFailures + (string.IsNullOrEmpty(LastFailure) ? "" : (" (" + LastFailure + ")")));
 				stringBuilder.AppendLine();
@@ -761,18 +797,25 @@ namespace Trickster
 				}
 				try
 				{
+					string[] arrayMet = StrategyMetrics.Snapshot(12);
+					if (arrayMet.Length > 0)
+					{
+						stringBuilder.AppendLine();
+						stringBuilder.AppendLine("рейтинг приёмов по реальным потокам (успехи/обрывы с затуханием 72 ч, TTFB/скорость — EWMA):");
+						foreach (string textMet in arrayMet) stringBuilder.AppendLine("  " + textMet);
+					}
+				}
+				catch
+				{
+				}
+				try
+				{
 					StringBuilder stringBuilder2 = new StringBuilder();
 					stringBuilder2.AppendLine("# матрица «сеть + хост»: network|host|приём|дата — выучено в этой сети");
-					lock (Sync)
+					string[] array3 = StrategyState.MatrixLines();
+					for (int i = 0; i < array3.Length; i++)
 					{
-						foreach (KeyValuePair<string, int> item in TrickByNetHost)
-						{
-							int num = item.Key.IndexOf('|');
-							if (num > 0)
-							{
-								stringBuilder2.AppendLine(item.Key.Substring(0, num) + "|" + item.Key.Substring(num + 1) + "|" + TrickName(item.Value) + "|" + StampOf("nh|" + item.Key));
-							}
-						}
+						stringBuilder2.AppendLine(array3[i]);
 					}
 					File.WriteAllText(Path.Combine(StoreDir, "engine-matrix.txt"), stringBuilder2.ToString(), new UTF8Encoding(false));
 				}
@@ -801,8 +844,10 @@ namespace Trickster
 		{
 			WriteReport();
 			Running = false;
+			AckWatchAvailable = false;
 			StopHotspotForward();
 			StopHotspotRelay();
+			StopLocalRelay();
 			Interlocked.Increment(ref _voiceGen);
 			lock (PrefetchLock)
 			{
@@ -924,6 +969,16 @@ namespace Trickster
 			}
 			try
 			{
+				if (_ackHandle != IntPtr.Zero)
+				{
+					WinDivertShutdown(_ackHandle, 3);
+				}
+			}
+			catch
+			{
+			}
+			try
+			{
 				if (_respThread != null)
 				{
 					_respThread.Join(1500);
@@ -942,14 +997,36 @@ namespace Trickster
 			catch
 			{
 			}
+			try
+			{
+				if (_ackThread != null)
+				{
+					_ackThread.Join(1500);
+				}
+			}
+			catch
+			{
+			}
 			_respThread = null;
 			_stallThread = null;
+			_ackThread = null;
 			try
 			{
 				if (_respHandle != IntPtr.Zero)
 				{
 					WinDivertClose(_respHandle);
 					_respHandle = IntPtr.Zero;
+				}
+			}
+			catch
+			{
+			}
+			try
+			{
+				if (_ackHandle != IntPtr.Zero)
+				{
+					WinDivertClose(_ackHandle);
+					_ackHandle = IntPtr.Zero;
 				}
 			}
 			catch
@@ -1125,6 +1202,13 @@ namespace Trickster
 								Send(_handle, array, readLen, array2);
 								continue;
 							}
+							// 2.31.14: пакеты, которые заворачивает TCP-редирект локального релея, обрабатывает его хендл
+							// (приоритет 0): возвращаем пакет в WinDivert, не отправляя оригинал в сеть.
+							if (LocalRelayShouldDrop(array))
+							{
+								Send(_handle, array, readLen, array2);
+								continue;
+							}
 							MaybeApplyWssize(array, readLen, array2, num, num2);
 							if (MaybeSendSynData(array, readLen, array2, num, num2))
 							{
@@ -1151,9 +1235,11 @@ namespace Trickster
 			finally
 			{
 				Running = false;
-				StopHotspotForward();
-				StopHotspotRelay();
-				try
+			AckWatchAvailable = false;
+			StopHotspotForward();
+			StopHotspotRelay();
+			StopLocalRelay();
+			try
 				{
 					if (_handle != IntPtr.Zero)
 					{
@@ -1182,6 +1268,18 @@ namespace Trickster
 						WinDivertShutdown(_respHandle, 3);
 						WinDivertClose(_respHandle);
 						_respHandle = IntPtr.Zero;
+					}
+				}
+				catch
+				{
+				}
+				try
+				{
+					if (_ackHandle != IntPtr.Zero)
+					{
+						WinDivertShutdown(_ackHandle, 3);
+						WinDivertClose(_ackHandle);
+						_ackHandle = IntPtr.Zero;
 					}
 				}
 				catch

@@ -26,7 +26,7 @@ namespace Trickster
     internal static class Program
     {
         public const string PayloadVersion = "2.29-core";
-        public const string AppVersion = "2.30.63";
+        public const string AppVersion = "2.31.19";
         public const string RegPath = "Software\\Trickster";
 
         private static Mutex _mutex;

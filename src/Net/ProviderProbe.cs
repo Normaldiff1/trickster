@@ -100,7 +100,7 @@ namespace Trickster
                 Task<string[]> t = Task.Factory.StartNew(delegate
                 {
                     List<string> list = new List<string>();
-                    foreach (IPAddress a in Dns.GetHostAddresses(host))
+                    foreach (IPAddress a in (TricksterEngine.ResolveHostDirect(host, timeoutMs) ?? new IPAddress[0]))
                         if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) list.Add(a.ToString());
                     return list.ToArray();
                 });

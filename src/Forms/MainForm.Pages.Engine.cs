@@ -1070,10 +1070,14 @@ namespace Trickster
         /// </summary>
         private string ProbeExchange(string host, int trick, int timeoutMs, DateTime hardDeadline, string request, int minBody, int maxTotal, string bodyMarker)
         {
+            DpiDiag.Last = DpiDiag.Outcome.None;
+            // budgetOut — пробу прервал общий дедлайн прохода, а не таймаут самой пробы: это не признак DPI
+            // (MINOR DeepSeek 29.12.2026)
+            bool helloDone = false, gotAny = false, reset = false, timedOut = false, budgetOut = false;
             try
             {
                 int left = RemainingMs(hardDeadline, timeoutMs);
-                if (left <= 1) return null;
+                if (left <= 1) { DpiDiag.Last = DpiDiag.Outcome.NoAnswer; return null; }
                 using (System.Net.Sockets.TcpClient tcp = new System.Net.Sockets.TcpClient())
                 {
                     // только IPv4: движок работает по IPv4-фильтру, IPv6-поток он не увидит
@@ -1081,16 +1085,19 @@ namespace Trickster
                     System.Net.IPAddress addr = null;
                     try
                     {
-                        foreach (System.Net.IPAddress a in System.Net.Dns.GetHostAddresses(host))
-                            if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) { addr = a; break; }
+                        System.Net.IPAddress[] resolved = TricksterEngine.ResolveHostDirect(host, 1500);
+                        if (resolved != null)
+                            foreach (System.Net.IPAddress a in resolved)
+                                if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) { addr = a; break; }
                     }
                     catch { }
-                    if (addr == null) return null;
+                    if (addr == null) { DpiDiag.Last = DpiDiag.Outcome.ConnectFailed; return null; }
                     left = RemainingMs(hardDeadline, timeoutMs);            // DNS мог съесть часть дедлайна
-                    if (left <= 1) return null;
+                    if (left <= 1) { DpiDiag.Last = DpiDiag.Outcome.NoAnswer; return null; }
                     IAsyncResult ar = tcp.BeginConnect(addr, 443, null, null);
-                    if (!ar.AsyncWaitHandle.WaitOne(left)) return null;
-                    tcp.EndConnect(ar);
+                    if (!ar.AsyncWaitHandle.WaitOne(left)) { DpiDiag.Last = DpiDiag.Outcome.NoAnswer; return null; }
+                    try { tcp.EndConnect(ar); }
+                    catch { DpiDiag.Last = DpiDiag.Outcome.ConnectFailed; return null; }
                     tcp.ReceiveTimeout = left;
                     tcp.SendTimeout = left;
 
@@ -1108,18 +1115,39 @@ namespace Trickster
                             // явно TLS 1.2 (1.1 оставлен для старых серверов): иначе .NET может уйти в TLS 1.0
                             // и Cloudflare рвёт рукопожатие — автоподбор «не видит» рабочий приём
                             left = RemainingMs(hardDeadline, timeoutMs);       // TLS/запись/чтение — по остатку
-                            if (left <= 1) return null;
+                            if (left <= 1) { if (ProbeBudgetOut(hardDeadline, timeoutMs, left)) budgetOut = true; else timedOut = true; return null; }
                             tcp.ReceiveTimeout = left;
                             tcp.SendTimeout = left;
-                            ssl.AuthenticateAsClient(host, null,
-                                System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls11,
-                                false);
+                            try
+                            {
+                                ssl.AuthenticateAsClient(host, null,
+                                    System.Security.Authentication.SslProtocols.Tls12 | System.Security.Authentication.SslProtocols.Tls11,
+                                    false);
+                                helloDone = true;
+                            }
+                            catch (Exception ex)
+                            {
+                                int fk = ProbeFailureKind(ex);
+                                if (fk == 1) { if (ProbeBudgetOut(hardDeadline, timeoutMs, left)) budgetOut = true; else timedOut = true; }
+                                else if (fk == 2) reset = true;
+                                return null;
+                            }
                             left = RemainingMs(hardDeadline, timeoutMs);       // TLS мог съесть почти весь дедлайн (ревью 5 Medium)
-                            if (left <= 1) return null;
+                            if (left <= 1) { if (ProbeBudgetOut(hardDeadline, timeoutMs, left)) budgetOut = true; else timedOut = true; return null; }
                             tcp.SendTimeout = left;
                             byte[] buf = Encoding.ASCII.GetBytes(request);
-                            ssl.Write(buf, 0, buf.Length);
-                            ssl.Flush();
+                            try
+                            {
+                                ssl.Write(buf, 0, buf.Length);
+                                ssl.Flush();
+                            }
+                            catch (Exception ex)
+                            {
+                                int fk = ProbeFailureKind(ex);
+                                if (fk == 1) { if (ProbeBudgetOut(hardDeadline, timeoutMs, left)) budgetOut = true; else timedOut = true; }
+                                else if (fk == 2) reset = true;
+                                return null;
+                            }
 
                             byte[] got = new byte[4096];
                             System.IO.MemoryStream ms = new System.IO.MemoryStream();
@@ -1127,10 +1155,23 @@ namespace Trickster
                             while (ms.Length < maxTotal)
                             {
                                 left = RemainingMs(hardDeadline, timeoutMs);                                       // каждое чтение — по остатку
-                                if (left <= 1) break;
+                                if (left <= 1) { if (ProbeBudgetOut(hardDeadline, timeoutMs, left)) budgetOut = true; else timedOut = true; break; }
                                 tcp.ReceiveTimeout = left;
-                                int n = ssl.Read(got, 0, got.Length);
-                                if (n <= 0) break;
+                                int n;
+                                try { n = ssl.Read(got, 0, got.Length); }
+                                catch (Exception ex)
+                                {
+                                    int fk = ProbeFailureKind(ex);
+                                    if (fk == 1) { if (ProbeBudgetOut(hardDeadline, timeoutMs, left)) budgetOut = true; else timedOut = true; }
+                                    else if (fk == 2) reset = true;
+                                    break;
+                                }
+                                if (n <= 0)
+                                {
+                                    // чистый FIN — не RST и не признак DPI (MINOR DeepSeek 29.12.2026)
+                                    break;
+                                }
+                                gotAny = true;
                                 ms.Write(got, 0, n);
                                 if (headerEnd < 0) headerEnd = HeaderEndIndex(ms.GetBuffer(), (int)ms.Length);
                                 if (headerEnd >= 0)
@@ -1155,6 +1196,7 @@ namespace Trickster
                     {
                         bool seen = TricksterEngine.EndProbe();
                         if (!seen) resp = null;      // приём применён не этой пробой — результат не засчитываем
+                        DpiDiag.Last = (seen && !budgetOut) ? DpiDiag.Classify(true, helloDone, resp != null, gotAny, reset, timedOut) : DpiDiag.Outcome.None;
                     }
                     return resp;
                 }
@@ -1186,8 +1228,10 @@ namespace Trickster
                 System.Net.IPAddress addr = null;
                 try
                 {
-                    foreach (System.Net.IPAddress a in System.Net.Dns.GetHostAddresses(host))
-                        if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) { addr = a; break; }
+                    System.Net.IPAddress[] resolved = TricksterEngine.ResolveHostDirect(host, 1500);
+                    if (resolved != null)
+                        foreach (System.Net.IPAddress a in resolved)
+                            if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) { addr = a; break; }
                 }
                 catch { }
                 if (addr == null) return 0;
@@ -1299,8 +1343,10 @@ namespace Trickster
         {
             try
             {
-                foreach (System.Net.IPAddress a in System.Net.Dns.GetHostAddresses(host))
-                    if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) return true;
+                System.Net.IPAddress[] resolved = TricksterEngine.ResolveHostDirect(host, 1500);
+                if (resolved != null)
+                    foreach (System.Net.IPAddress a in resolved)
+                        if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork) return true;
             }
             catch { }
             return false;
@@ -1337,6 +1383,30 @@ namespace Trickster
                 if (se != null && se.SocketErrorCode == System.Net.Sockets.SocketError.TimedOut) return true;
             }
             return false;
+        }
+
+        /// <summary>Исход исключения пробы: 0 — не признак DPI (TLS-ошибка и пр.), 1 — таймаут, 2 — обрыв
+        /// (RST/abort или IOException). AuthenticationException без обрыва сокета — ошибка TLS, а не DPI
+        /// (MINOR DeepSeek 29.12.2026).</summary>
+        internal static int ProbeFailureKind(Exception ex)
+        {
+            if (IsTimeoutException(ex)) return 1;
+            for (Exception e = ex; e != null; e = e.InnerException)
+            {
+                System.Net.Sockets.SocketException se = e as System.Net.Sockets.SocketException;
+                if (se != null && (se.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionReset || se.SocketErrorCode == System.Net.Sockets.SocketError.ConnectionAborted)) return 2;
+            }
+            if (ex is System.Security.Authentication.AuthenticationException) return 0;
+            if (ex is System.IO.IOException) return 2;
+            return 0;
+        }
+
+        /// <summary>Таймаут пробы вызван исчерпанием общего дедлайна прохода (остаток меньше штатного лимита
+        /// пробы или дедлайн уже прошёл) — такой исход не признак DPI (MINOR DeepSeek 29.12.2026).</summary>
+        private static bool ProbeBudgetOut(DateTime hardDeadline, int timeoutMs, int left)
+        {
+            if (hardDeadline == DateTime.MaxValue) return false;
+            return left < timeoutMs || TuneDeadlinePassed(hardDeadline);
         }
 
         /// <summary>Своя стратегия не подошла на хосте. В tried (отказы сети) пишем, только если она
@@ -1651,7 +1721,7 @@ namespace Trickster
                     string netAtStart = TricksterEngine.LocalNet;    // кандидаты копятся только для этой сети
                     int netVer = TricksterEngine.NetVersion;         // REV6: фиксация результата только для этой версии сети
                     if (netAtStart.Length == 0) return;
-                    ShadowLearn.Reload();
+                    ShadowLearn.Reload();   // 2.31.1: FlushAndLoad под одним Gate — несохранённые записи не теряются
                     DateTime deadline = DateTime.UtcNow.AddMinutes(2);
                     ShadowLearn.NoteRun(started);
                     // 1 — приём подтвердился, 0 — не подошёл, -1 — проба не состоялась
@@ -1679,17 +1749,45 @@ namespace Trickster
                         int current = TricksterEngine.GetHostTrick(host);
                         // расширенные приёмы 13..15 (есть и в обычном пути, и в склейке ClientHello) — только при «Все режимы»:
                         // иначе движок в реальном трафике сводит их к fake (NormalizeTrick); 8..11, 12 и 16 кандидатами не берутся
-                        int[] order = TricksterEngine.AllModesEnabled
+                        bool allModes = TricksterEngine.AllModesEnabled;
+                        int[] order = allModes
                             ? new int[] { 3, 0, 1, 4, 5, 6, 13, 14, 15 }
                             : new int[] { 3, 0, 1, 4, 5, 6 };
                         int found = -1;
                         bool aborted = false;
-                        foreach (int t in order)
+                        bool diagDone = false;
+                        // уже пробованные в этом переборе приёмы (включая те, что не прошли со второго раза)
+                        HashSet<int> tried = new HashSet<int>();
+                        for (int oi = 0; oi < order.Length; oi++)
                         {
+                            int t = order[oi];
                             if (t == current) continue;
+                            if (!tried.Add(t)) continue;   // NIT DeepSeek 29.12.2026: не пробуем кандидата заново
                             int r1 = probe(host, t);
                             if (r1 < 0) { aborted = true; break; }
-                            if (r1 == 0) continue;
+                            if (r1 == 0)
+                            {
+                                // 2.31.12: первая неудачная проба классифицируется — что именно режет;
+                                // под исход перестраивается порядок оставшихся кандидатов
+                                if (!diagDone)
+                                {
+                                    diagDone = true;
+                                    DpiDiag.Outcome oc = DpiDiag.Last;
+                                    if (DpiDiag.Hopeless(oc)) { aborted = true; break; }   // TCP не поднялся — перебор бесполезен
+                                    if (DpiDiag.IsDpi(oc))
+                                    {
+                                        DpiDiag.Note(netAtStart, host, t, oc);
+                                        string what = DpiDiag.Describe(oc);
+                                        string dh = host;
+                                        int dt = t;
+                                        try { BeginInvoke((MethodInvoker)delegate { Append("Диагностика: " + dh + " — " + what + " (" + TricksterEngine.TrickName(dt) + ")", Theme.Dim); }); }
+                                        catch { }
+                                        order = DpiDiag.ReorderAfterDiag(order, oc, allModes, current, tried);
+                                        oi = -1;
+                                    }
+                                }
+                                continue;
+                            }
                             int r2 = probe(host, t);
                             if (r2 < 0) { aborted = true; break; }
                             if (r2 == 1) { found = t; break; }   // второй раз — не случайность
@@ -1877,7 +1975,7 @@ namespace Trickster
                         try
                         {
                             Uri uri = new Uri(probes[i]);
-                            IPAddress[] ips = Dns.GetHostAddresses(uri.Host);
+                            IPAddress[] ips = TricksterEngine.ResolveHostDirect(uri.Host, 2000) ?? new IPAddress[0];
                             foreach (IPAddress a in ips)
                                 if (a.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
                                 {
